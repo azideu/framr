@@ -1,74 +1,58 @@
 # Framr — Fine Art Photographer Borders & Matte Exporter
 
-Framr is a premium, client-side web application designed for photographers to format their images with professional gallery-style matte frames and borders, perfect for Instagram layouts (1:1, 4:5, 9:16) or high-quality print previews.
+Framr is a client-side web application designed for photographers to format their images with professional gallery-style matte frames and borders, ideal for Instagram layouts (1:1, 4:5, 9:16) or high-resolution print previews.
 
-Unlike other photo-framing utilities, **Framr preserves 100% of your uploaded photo's original pixel dimensions during export**. It handles live previews at highly performant CSS speeds, and runs a dedicated mathematical solver on an offscreen HTML5 canvas when downloading, giving you lossless high-resolution output.
+Unlike other photo-framing utilities, **Framr preserves 100% of your uploaded photo's original pixel dimensions during export**. It handles live previews with responsive CSS layouts and runs a mathematical solver on an offscreen HTML5 canvas (plus a parallel Web Worker pool for batch exports) when downloading.
 
 ---
 
 ## Key Features
 
-- **Dynamic Aspect Ratios**: Easily fit any orientation inside **Instagram Square (1:1)**, **Instagram Portrait (4:5)**, **Instagram Story (9:16)**, or preserve your **Original Aspect Ratio** while adding uniform borders.
-- **Curated Color Palettes**: Switch between fine-art Swatches such as *Gallery White*, *Museum Cream*, *Warm Gray*, *Deep Charcoal*, *Obsidian Black*, and *Minimalist Sage*, or choose a custom hex color via the integrated palette picker.
-- **Advanced Spacing Controls**:
-  - *Border Thickness*: Uniform outer margins (0% to 30% of canvas).
-  - *Image Zoom & Crop*: Scale your photo inside the frame (50% to 150%).
-  - *Vertical Offset (Matte Style)*: Shift the photo vertically to leave a wider border on the bottom for a classic Polaroid or museum gallery mounting style.
-- **Styling Details**:
-  - *Outer Frame Rounding* (0px to 40px)
-  - *Inner Image Rounding* (0px to 40px)
-  - *Print Matte Drop Shadow*: Adds subtle ambient occlusion drop shadows beneath the photo to simulate real gallery matting depth.
-- **Typography Signatures & Watermarks**: Add a delicate signature. Choose between *EB Garamond* (Elegant Serif), *Inter* (Minimalist Sans-serif), or *Alex Brush* (Autograph Cursive Script) with adjustable size, opacity, and multi-corner placements.
-- **Lossless Exports**: High-speed offscreen rendering that supports lossless **PNG** or customizable quality **JPEG** with file download capabilities.
+- **Single & Batch Modes**: Frame an individual photo or import a batch queue with filmstrip navigation, live per-item status badges, and single-ZIP or individual-file export.
+- **Dynamic Aspect Ratios**: Fit any orientation inside **Instagram Square (1:1)**, **Instagram Portrait (4:5)**, **Instagram Story (9:16)**, or preserve your **Original Aspect Ratio** while adding uniform borders.
+- **Curated Color Palettes**: Switch between fine-art swatches (*Gallery White*, *Museum Cream*, *Warm Gray*, *Deep Charcoal*, *Obsidian Black*, *Minimalist Sage*) or pick any custom hex color.
+- **Advanced Spacing & Styling Controls**:
+  - *Border Thickness* (Whitagram-compatible 0–100 scale, up to 25% per side)
+  - *Image Scale / Zoom* (50% to 150%) and *Vertical Offset* (-20% to +20%)
+  - *Frame & Inner Image Rounding* (0px to 40px)
+  - *Print Matte Drop Shadow* with contrast-aware ambient shadow intensity
+- **Typography Signatures & Watermarks**: Add a signature in *EB Garamond* (Serif), *Inter* (Minimalist), or *Alex Brush* (Autograph) with adjustable size, opacity, and corner placement.
+- **Lossless Exports & Zero-Dependency ZIP**: High-resolution **PNG** or customizable quality **JPEG**, plus a built-in PKWARE STORE ZIP builder for batch exports.
 
 ---
 
-## Technologies Used
+## Architecture & Tech Stack
 
-1. **HTML5**: Structured semantic nodes.
-2. **Vanilla CSS3**: Flexible grid and flex layouts, custom-styled sliders, CSS Variables, dark/light theme properties, and hardware-accelerated transforms for 60fps responsive previews.
-3. **Vanilla JavaScript (ES6)**: File reader engines, color luminance analyzers, custom bounding box math solvers, offscreen `<canvas>` drawing, and dynamic content download routines.
-
----
-
-## Deployment & Hosting
-
-### Deploying to GitHub Pages
-Framr has **zero dependencies** and requires **no build/compile step**. Hosting it is as simple as publishing static files!
-
-1. Create a new repository on GitHub.
-2. Initialize git in your local directory:
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit of Framr"
-   ```
-3. Link your local repo to GitHub:
-   ```bash
-   git remote add origin https://github.com/your-username/your-repo-name.git
-   ```
-4. Push to the default branch (e.g. `main`):
-   ```bash
-   git branch -M main
-   git push -u origin main
-   ```
-5. The included GitHub Actions workflow inside `.github/workflows/deploy.yml` will automatically build, package, and deploy your site to GitHub Pages!
+- **React 19 + TypeScript**: Modular components (`src/components/`), custom state/export hooks (`src/hooks/`), and strict TypeScript types (`src/types/`).
+- **Vite 6**: Fast HMR development, ES module Web Worker bundling (`src/engine/batchWorker.ts`), and static production builds (`dist/`) ready for GitHub Pages.
+- **Pure Canvas & ZIP Engine (`src/engine/`)**: Shared rendering pipeline (`canvasRenderer.ts`), layout solver (`layout.ts`), color luminance utilities (`color.ts`), concurrent thumbnail generator (`thumbnailGenerator.ts`), and zero-dependency ZIP writer (`zip.ts`).
 
 ---
 
 ## Local Development
 
-To run the application locally:
-1. Double-click the `index.html` file in any web browser, or
-2. Run a simple static web server:
-   ```bash
-   # Using Python
-   python -m http.server 8000
-   
-   # Or using Node.js (npx)
-   npx serve .
-   ```
-3. Open `http://localhost:8000` or `http://localhost:3000` in your web browser.
+```bash
+# Install dependencies
+npm install
+
+# Start Vite dev server
+npm run dev
+
+# Run unit tests
+npm test
+
+# Type-check and build production bundle
+npm run build
+
+# Preview production build locally
+npm run preview
+```
+
+---
+
+## Deployment
+
+The included GitHub Actions workflow in `.github/workflows/deploy.yml` runs `npm ci` and `npm run build`, then deploys `dist/` automatically to GitHub Pages on pushes to `main` or `master`.
 
 ---
 
