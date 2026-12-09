@@ -151,6 +151,9 @@ export function BatchFilmstrip({
   const scopePillText =
     customizedCount > 0 ? `${customizedCount} customized` : 'Shared framing';
 
+  const activeItem =
+    activeIndex >= 0 && activeIndex < items.length ? items[activeIndex] : null;
+
   return (
     <div
       className={`batch-filmstrip-container${isExternalDragOver ? ' drag-over' : ''}`}
@@ -255,7 +258,11 @@ export function BatchFilmstrip({
           )}
 
           {count > 1 && (
-            <span className="filmstrip-kbd-hint" aria-hidden="true" title="Step with arrow keys">
+            <span
+              className="filmstrip-kbd-hint"
+              aria-hidden="true"
+              title="Arrow keys step frames · Alt+Arrow keys reorder"
+            >
               <kbd>←</kbd>
               <kbd>→</kbd>
             </span>
@@ -302,6 +309,15 @@ export function BatchFilmstrip({
               <i className="fa-solid fa-xmark" aria-hidden="true"></i>
             </button>
           </div>
+        </div>
+      )}
+
+      {activeItem?.status === 'error' && activeItem.errorMessage && (
+        <div className="batch-item-error-bar" role="alert">
+          <i className="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+          <span>
+            {activeItem.name}: {activeItem.errorMessage}
+          </span>
         </div>
       )}
 

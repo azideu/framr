@@ -70,6 +70,13 @@ export type BatchUndoState = {
   count: number;
 } | null;
 
+export type AppToast = {
+  id: number;
+  kind: 'info' | 'success' | 'error';
+  message: string;
+  canUndoReset?: boolean;
+} | null;
+
 export interface LoadedImageState {
   element: HTMLImageElement | null;
   src: string;

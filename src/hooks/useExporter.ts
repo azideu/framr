@@ -1,10 +1,10 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   canvasToBlob,
   loadImageElement,
   renderHighResCanvas,
 } from '../engine/canvasRenderer';
-import { resolveItemFrameSettings } from '../engine/layout';
+import { CANONICAL_PREVIEW_REF, resolveItemFrameSettings } from '../engine/layout';
 import {
   crc32,
   createZipBlob,
@@ -34,21 +34,22 @@ const INITIAL_PROGRESS: BatchProgressState = {
   cancelling: false,
 };
 
+export interface ExportNotifyPayload {
+  kind: 'info' | 'success' | 'error';
+  message: string;
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getPreviewRef(previewOuterRef: RefObject<HTMLDivElement | null>): number {
-  const el = previewOuterRef.current;
-  if (!el) return 500;
-  return Math.min(Math.max(el.clientWidth || 500, el.clientHeight || 500), 500);
-}
-
-export function useExporter() {
+export function useExporter(onNotify?: (notice: ExportNotifyPayload) => void) {
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<BatchProgressState>(INITIAL_PROGRESS);
   const isExportingRef = useRef(false);
   const cancelRequestedRef = useRef(false);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
 
   const resetProgress = useCallback(() => {
     setProgress(INITIAL_PROGRESS);
@@ -69,25 +70,30 @@ export function useExporter() {
       loadedImage: LoadedImageState,
       frameSettings: FrameSettings,
       exportSettings: ExportSettings,
-      previewOuterRef: RefObject<HTMLDivElement | null>,
     ) => {
       if (isExportingRef.current || !loadedImage.element) return;
 
       isExportingRef.current = true;
       setIsExporting(true);
 
-      await delay(100);
+      await delay(80);
       try {
         if (document.fonts?.ready) {
           await document.fonts.ready;
         }
-        const previewRef = getPreviewRef(previewOuterRef);
-        const canvas = renderHighResCanvas(loadedImage.element, frameSettings, previewRef);
+        const canvas = renderHighResCanvas(
+          loadedImage.element,
+          frameSettings,
+          CANONICAL_PREVIEW_REF,
+        );
+        const outW = canvas.width;
+        const outH = canvas.height;
 
         const mimeType = exportSettings.exportFormat;
         const extension = mimeType === 'image/png' ? 'png' : 'jpg';
         const dotIdx = loadedImage.name.lastIndexOf('.');
-        const rawName = (dotIdx > 0 ? loadedImage.name.substring(0, dotIdx) : loadedImage.name) || 'image';
+        const rawName =
+          (dotIdx > 0 ? loadedImage.name.substring(0, dotIdx) : loadedImage.name) || 'image';
         const outFilename = `${rawName}_framed.${extension}`;
 
         const qualityVal = exportSettings.exportQuality / 100;
@@ -95,9 +101,16 @@ export function useExporter() {
         canvas.width = 0;
         canvas.height = 0;
         triggerBlobDownload(blob, outFilename);
+        onNotifyRef.current?.({
+          kind: 'success',
+          message: `Saved ${outFilename} · ${outW} × ${outH} px`,
+        });
       } catch (err) {
         console.error('Error rendering image: ', err);
-        alert('An error occurred during rendering. Try reduction in image sizing.');
+        onNotifyRef.current?.({
+          kind: 'error',
+          message: 'Unable to render this photo. Try exporting as JPEG or reducing source size.',
+        });
       } finally {
         isExportingRef.current = false;
         setIsExporting(false);
@@ -111,7 +124,6 @@ export function useExporter() {
       batchItems: BatchItem[],
       frameSettings: FrameSettings,
       exportSettings: ExportSettings,
-      previewOuterRef: RefObject<HTMLDivElement | null>,
       onItemStatusChange: (id: number, status: BatchItemStatus, errorMessage?: string) => void,
       onResetStatuses: () => void,
       options?: { onlyFailed?: boolean },
@@ -141,8 +153,8 @@ export function useExporter() {
         completed: 0,
         total,
         liveStatus: options?.onlyFailed
-          ? `Retrying ${total} failed ${total === 1 ? 'image' : 'images'}.`
-          : `Starting batch export of ${total} images.`,
+          ? `Retrying ${total} failed ${total === 1 ? 'photo' : 'photos'}.`
+          : `Starting batch export of ${total} photos.`,
         canCancel: true,
         cancelling: false,
       });
@@ -160,7 +172,6 @@ export function useExporter() {
       let succeededCount = 0;
       let errorCount = 0;
 
-      const previewRef = getPreviewRef(previewOuterRef);
       const buildWorkerSettings = (itemSettings: FrameSettings): WorkerRenderSettings => ({
         canvasRatio: itemSettings.canvasRatio,
         borderColor: itemSettings.borderColor,
@@ -173,7 +184,7 @@ export function useExporter() {
         shadowOpacity: itemSettings.shadowOpacity,
         exportFormat: mimeType,
         exportQuality: exportSettings.exportQuality,
-        previewRef,
+        previewRef: CANONICAL_PREVIEW_REF,
       });
 
       const canUseWorkers =
@@ -243,7 +254,11 @@ export function useExporter() {
                 } catch {
                   try {
                     const img = await loadImageElement(item.src);
-                    const canvas = renderHighResCanvas(img, itemSettings, previewRef);
+                    const canvas = renderHighResCanvas(
+                      img,
+                      itemSettings,
+                      CANONICAL_PREVIEW_REF,
+                    );
                     const blob = await canvasToBlob(canvas, mimeType, qualityVal);
                     canvas.width = 1;
                     canvas.height = 1;
@@ -257,7 +272,8 @@ export function useExporter() {
                     onItemStatusChange(item.id, 'done');
                     succeededCount++;
                   } catch (err) {
-                    const msg = err instanceof Error && err.message ? err.message : 'Failed to render image';
+                    const msg =
+                      err instanceof Error && err.message ? err.message : 'Failed to render image';
                     console.error(`Failed to render batch item ${item.name}:`, err);
                     onItemStatusChange(item.id, 'error', msg);
                     errorCount++;
@@ -358,7 +374,7 @@ export function useExporter() {
                 sourceImg = await loadImageElement(item.src);
               }
 
-              renderHighResCanvas(sourceImg, itemSettings, previewRef, sharedCanvas);
+              renderHighResCanvas(sourceImg, itemSettings, CANONICAL_PREVIEW_REF, sharedCanvas);
               if (bitmap) {
                 bitmap.close();
                 bitmap = null;
@@ -388,7 +404,8 @@ export function useExporter() {
                   // ignore
                 }
               }
-              const msg = err instanceof Error && err.message ? err.message : 'Failed to render image';
+              const msg =
+                err instanceof Error && err.message ? err.message : 'Failed to render image';
               console.error(`Failed to render batch item ${item.name}:`, err);
               onItemStatusChange(item.id, 'error', msg);
               errorCount++;
@@ -428,13 +445,13 @@ export function useExporter() {
 
           const summary =
             errorCount > 0
-              ? `Exported ${succeededCount} of ${total} images in ${elapsedSec}s (${errorCount} failed).`
+              ? `Exported ${succeededCount} of ${total} photos in ${elapsedSec}s (${errorCount} failed).`
               : `Batch complete! Exported ${succeededCount} framed ${
-                  succeededCount === 1 ? 'image' : 'images'
+                  succeededCount === 1 ? 'photo' : 'photos'
                 } in ${elapsedSec}s.`;
           setProgress((prev) => ({ ...prev, label: summary, liveStatus: summary }));
         } else {
-          const failMsg = 'Batch export failed for all queued images.';
+          const failMsg = 'Batch export failed for all queued photos.';
           setProgress((prev) => ({ ...prev, label: failMsg, liveStatus: failMsg }));
         }
       } finally {

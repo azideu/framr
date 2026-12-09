@@ -1,6 +1,11 @@
 import type { ExportFormat, FrameSettings } from '../types/framr';
 import { hexToRgb, isColorDark } from './color';
-import { calculateExportDimensions, getBorderRatio, type Dimensions } from './layout';
+import {
+  CANONICAL_PREVIEW_REF,
+  calculateExportDimensions,
+  computeFrameGeometry,
+  type Dimensions,
+} from './layout';
 
 export type RenderContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -62,108 +67,71 @@ export function drawFramedImage(
   canvasW: number,
   canvasH: number,
   settings: DrawFrameSettings,
-  previewRef: number,
+  previewRef = CANONICAL_PREVIEW_REF,
   options?: { renderWatermark?: boolean },
 ): Dimensions {
-  const longestSide = Math.max(canvasW, canvasH);
-  const scaleFactor = longestSide / previewRef;
+  const g = computeFrameGeometry(imgWidth, imgHeight, canvasW, canvasH, settings, previewRef);
 
   // 1. Draw Background Frame
   ctx.fillStyle = settings.borderColor;
 
   if (settings.frameRounding > 0) {
-    const highResFrameRadius = settings.frameRounding * scaleFactor;
     ctx.beginPath();
-    drawRoundedRectPath(ctx, 0, 0, canvasW, canvasH, highResFrameRadius);
+    drawRoundedRectPath(ctx, 0, 0, canvasW, canvasH, g.frameRadiusPx);
     ctx.fill();
     ctx.clip();
   } else {
     ctx.fillRect(0, 0, canvasW, canvasH);
   }
 
-  // Border thickness in high-res pixels
-  const B = longestSide * getBorderRatio(settings.borderSize);
-
-  // Inner Bounding Box
-  const boxX = B;
-  const boxY = B;
-  const boxW = Math.max(canvasW - 2 * B, 1);
-  const boxH = Math.max(canvasH - 2 * B, 1);
-
-  // 2. Compute drawing position for the image (contain fit)
-  const imageRatio = imgWidth / imgHeight;
-  const boxRatio = boxW / boxH;
-
-  let drawW: number;
-  let drawH: number;
-  if (imageRatio >= boxRatio) {
-    drawW = boxW;
-    drawH = boxW / imageRatio;
-  } else {
-    drawH = boxH;
-    drawW = boxH * imageRatio;
-  }
-
-  const scaleMultiplier = settings.imageScale / 100;
-  drawW *= scaleMultiplier;
-  drawH *= scaleMultiplier;
-
-  const drawX = boxX + (boxW - drawW) / 2;
-  const drawY = boxY + (boxH - drawH) / 2 + (settings.verticalOffset / 100) * boxH;
-
-  // 3. Draw Matte Shadow (if active)
+  // 2. Draw Matte Shadow (if active)
   if (settings.shadowBlur > 0) {
     ctx.save();
     const rgb = hexToRgb(settings.borderColor);
     const shadowColorStr = isColorDark(rgb)
       ? `rgba(255, 255, 255, ${settings.shadowOpacity / 200})`
       : `rgba(0, 0, 0, ${settings.shadowOpacity / 100})`;
-    const highResShadowBlur = settings.shadowBlur * scaleFactor;
 
     ctx.shadowColor = shadowColorStr;
-    ctx.shadowBlur = highResShadowBlur;
+    ctx.shadowBlur = g.shadowBlurPx;
     ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = highResShadowBlur * 0.3;
+    ctx.shadowOffsetY = g.shadowOffsetYPx;
     ctx.fillStyle = settings.borderColor;
 
     if (settings.imageRounding > 0) {
-      const highResImageRadius = settings.imageRounding * scaleFactor;
       ctx.beginPath();
-      drawRoundedRectPath(ctx, drawX, drawY, drawW, drawH, highResImageRadius);
+      drawRoundedRectPath(ctx, g.drawX, g.drawY, g.drawW, g.drawH, g.imageRadiusPx);
       ctx.fill();
     } else {
-      ctx.fillRect(drawX, drawY, drawW, drawH);
+      ctx.fillRect(g.drawX, g.drawY, g.drawW, g.drawH);
     }
     ctx.restore();
   }
 
-  // 4. Draw Clipped Image
+  // 3. Draw Clipped Image
   ctx.save();
   if (settings.imageRounding > 0) {
-    const highResImageRadius = settings.imageRounding * scaleFactor;
     ctx.beginPath();
-    drawRoundedRectPath(ctx, drawX, drawY, drawW, drawH, highResImageRadius);
+    drawRoundedRectPath(ctx, g.drawX, g.drawY, g.drawW, g.drawH, g.imageRadiusPx);
     ctx.clip();
   }
-  ctx.drawImage(source, drawX, drawY, drawW, drawH);
+  ctx.drawImage(source, g.drawX, g.drawY, g.drawW, g.drawH);
   ctx.restore();
 
-  // 5. Render Watermark / Signature text (main-thread canvas only)
+  // 4. Render Watermark / Signature text (main-thread canvas only)
   if (options?.renderWatermark && settings.watermarkActive) {
     ctx.save();
-    const watermarkSize = settings.watermarkSize ?? 2.0;
     const watermarkOpacity = settings.watermarkOpacity ?? 60;
     const watermarkFont = settings.watermarkFont ?? 'EB Garamond';
     const watermarkPosition = settings.watermarkPosition ?? 'bottom-center';
     const watermarkText = settings.watermarkText ?? '';
 
-    const fontSizePx = longestSide * (watermarkSize / 100);
     if (watermarkFont === 'EB Garamond') {
-      ctx.font = `italic ${fontSizePx}px 'EB Garamond', serif`;
+      ctx.font = `italic 400 ${g.watermarkFontSizePx}px 'EB Garamond', serif`;
     } else if (watermarkFont === 'Alex Brush') {
-      ctx.font = `${fontSizePx * 1.2}px 'Alex Brush', cursive`;
+      ctx.font = `400 ${g.watermarkFontSizePx}px 'Alex Brush', cursive`;
     } else {
-      ctx.font = `500 ${fontSizePx}px 'Inter', sans-serif`;
+      ctx.font = `500 ${g.watermarkFontSizePx}px 'Inter', sans-serif`;
     }
 
     const borderRgb = hexToRgb(settings.borderColor);
@@ -171,22 +139,15 @@ export function drawFramedImage(
     ctx.globalAlpha = watermarkOpacity / 100;
     ctx.textBaseline = 'middle';
 
-    const marginX = canvasW * 0.04;
-    const marginY = canvasH - longestSide * 0.025;
-    let targetX = canvasW / 2;
-
     if (watermarkPosition === 'bottom-center') {
       ctx.textAlign = 'center';
-      targetX = canvasW / 2;
     } else if (watermarkPosition === 'bottom-left') {
       ctx.textAlign = 'left';
-      targetX = marginX;
     } else {
       ctx.textAlign = 'right';
-      targetX = canvasW - marginX;
     }
 
-    ctx.fillText(watermarkText, targetX, marginY);
+    ctx.fillText(watermarkText, g.watermarkX, g.watermarkY);
     ctx.restore();
   }
 
@@ -197,7 +158,7 @@ export function drawFramedImage(
 export function renderHighResCanvas(
   source: HTMLImageElement | ImageBitmap,
   settings: FrameSettings,
-  previewRef: number,
+  previewRef = CANONICAL_PREVIEW_REF,
   reusableCanvas: HTMLCanvasElement | null = null,
 ): HTMLCanvasElement {
   const { w: canvasW, h: canvasH } = calculateExportDimensions(

@@ -91,7 +91,7 @@ export const PRESETS: readonly PresetConfig[] = [
   },
   {
     id: 'polaroid',
-    label: 'Polaroid Matte',
+    label: 'Polaroid Matte (1:1)',
     swatchClass: 'polaroid',
     overrides: {
       canvasRatio: '1:1',

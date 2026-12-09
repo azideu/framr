@@ -22,6 +22,7 @@ interface SidebarProps {
   batchCount: number;
   failedCount: number;
   activeSampleId: string | null;
+  hasCustomSingleImage: boolean;
   hasLoadedImage: boolean;
   hasActiveBatchItem: boolean;
   isExporting: boolean;
@@ -36,7 +37,6 @@ interface SidebarProps {
   onModeChange: (mode: AppMode) => void;
   onFilesImport: (files: FileList | File[]) => void;
   onSelectSample: (sample: SamplePhoto) => void;
-  onLoadSampleBatch: () => void;
   onApplyPreset: (presetId: PresetId) => void;
   onScopeChange: (scope: MattingEditScope) => void;
   onUpdateFrame: (patch: Partial<FrameSettings>) => void;
@@ -53,6 +53,7 @@ export function Sidebar({
   batchCount,
   failedCount,
   activeSampleId,
+  hasCustomSingleImage,
   hasLoadedImage,
   hasActiveBatchItem,
   isExporting,
@@ -67,7 +68,6 @@ export function Sidebar({
   onModeChange,
   onFilesImport,
   onSelectSample,
-  onLoadSampleBatch,
   onApplyPreset,
   onScopeChange,
   onUpdateFrame,
@@ -79,64 +79,69 @@ export function Sidebar({
   onCancelBatch,
 }: SidebarProps) {
   return (
-    <section className="controls-sidebar">
-      <UploadCard
-        mode={mode}
-        activeSampleId={activeSampleId}
-        isExporting={isExporting}
-        onModeChange={onModeChange}
-        onFilesImport={onFilesImport}
-        onSelectSample={onSelectSample}
-        onLoadSampleBatch={onLoadSampleBatch}
-      />
-
-      <div className="customizer-sections">
-        <PresetsCard onApplyPreset={onApplyPreset} />
-
-        <RatioCard
-          canvasRatio={frameSettings.canvasRatio}
-          onChangeRatio={(canvasRatio) => onUpdateFrame({ canvasRatio })}
+    <aside className="controls-sidebar" aria-label="Framing controls">
+      <div className="sidebar-scroll-body">
+        <UploadCard
+          mode={mode}
+          activeSampleId={activeSampleId}
+          hasCustomSingleImage={hasCustomSingleImage}
+          batchCount={batchCount}
+          isExporting={isExporting}
+          onModeChange={onModeChange}
+          onFilesImport={onFilesImport}
+          onSelectSample={onSelectSample}
         />
 
-        <ColorCard
-          borderColor={frameSettings.borderColor}
-          onChangeColor={(borderColor) => onUpdateFrame({ borderColor })}
-        />
+        <div className="customizer-sections">
+          <PresetsCard frameSettings={frameSettings} onApplyPreset={onApplyPreset} />
 
-        <MattingSlidersCard
-          borderSize={frameSettings.borderSize}
-          imageScale={effectiveFrameSettings.imageScale}
-          verticalOffset={effectiveFrameSettings.verticalOffset}
-          isBatchMode={mode === 'batch'}
-          hasActiveBatchItem={hasActiveBatchItem}
-          mattingScope={mattingScope}
-          hasPhotoOverrides={hasPhotoOverrides}
-          imageScaleOverridden={imageScaleOverridden}
-          verticalOffsetOverridden={verticalOffsetOverridden}
-          onScopeChange={onScopeChange}
-          onUpdate={onUpdateFrame}
-          onUpdatePhotoOverride={onUpdatePhotoOverride}
-          onResetPhotoOverrides={onResetPhotoOverrides}
-        />
+          <RatioCard
+            canvasRatio={frameSettings.canvasRatio}
+            onChangeRatio={(canvasRatio) => onUpdateFrame({ canvasRatio })}
+          />
 
-        <CornersShadowsCard
-          frameRounding={frameSettings.frameRounding}
-          imageRounding={frameSettings.imageRounding}
-          shadowBlur={frameSettings.shadowBlur}
-          shadowOpacity={frameSettings.shadowOpacity}
-          onUpdate={onUpdateFrame}
-        />
+          <ColorCard
+            borderColor={frameSettings.borderColor}
+            onChangeColor={(borderColor) => onUpdateFrame({ borderColor })}
+          />
 
-        <WatermarkCard
-          watermarkActive={frameSettings.watermarkActive}
-          watermarkText={frameSettings.watermarkText}
-          watermarkFont={frameSettings.watermarkFont}
-          watermarkPosition={frameSettings.watermarkPosition}
-          watermarkSize={frameSettings.watermarkSize}
-          watermarkOpacity={frameSettings.watermarkOpacity}
-          onUpdate={onUpdateFrame}
-        />
+          <MattingSlidersCard
+            borderSize={frameSettings.borderSize}
+            imageScale={effectiveFrameSettings.imageScale}
+            verticalOffset={effectiveFrameSettings.verticalOffset}
+            isBatchMode={mode === 'batch'}
+            hasActiveBatchItem={hasActiveBatchItem}
+            mattingScope={mattingScope}
+            hasPhotoOverrides={hasPhotoOverrides}
+            imageScaleOverridden={imageScaleOverridden}
+            verticalOffsetOverridden={verticalOffsetOverridden}
+            onScopeChange={onScopeChange}
+            onUpdate={onUpdateFrame}
+            onUpdatePhotoOverride={onUpdatePhotoOverride}
+            onResetPhotoOverrides={onResetPhotoOverrides}
+          />
 
+          <CornersShadowsCard
+            frameRounding={frameSettings.frameRounding}
+            imageRounding={frameSettings.imageRounding}
+            shadowBlur={frameSettings.shadowBlur}
+            shadowOpacity={frameSettings.shadowOpacity}
+            onUpdate={onUpdateFrame}
+          />
+
+          <WatermarkCard
+            watermarkActive={frameSettings.watermarkActive}
+            watermarkText={frameSettings.watermarkText}
+            watermarkFont={frameSettings.watermarkFont}
+            watermarkPosition={frameSettings.watermarkPosition}
+            watermarkSize={frameSettings.watermarkSize}
+            watermarkOpacity={frameSettings.watermarkOpacity}
+            onUpdate={onUpdateFrame}
+          />
+        </div>
+      </div>
+
+      <div className="sidebar-export-dock">
         <ExportCard
           mode={mode}
           batchCount={batchCount}
@@ -151,6 +156,6 @@ export function Sidebar({
           onCancelBatch={onCancelBatch}
         />
       </div>
-    </section>
+    </aside>
   );
 }

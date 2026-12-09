@@ -4,6 +4,7 @@ import type { BatchItem } from '../../types/framr';
 import { hexToRgb, isColorDark } from '../color';
 import {
   calculateExportDimensions,
+  computeFrameGeometry,
   computePreviewPaddingPercent,
   getBorderRatio,
   hasItemOverrides,
@@ -98,6 +99,37 @@ describe('layout solver', () => {
     expect(reorderArray(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
     expect(reorderArray(['a', 'b'], 0, 0)).toEqual(['a', 'b']);
     expect(reorderArray(['a', 'b'], -1, 1)).toEqual(['a', 'b']);
+  });
+
+  it('computes WYSIWYG geometry identically at preview and high-res export scales', () => {
+    const settings = {
+      ...DEFAULT_FRAME_SETTINGS,
+      borderSize: 40,
+      imageScale: 95,
+      verticalOffset: -5,
+      frameRounding: 12,
+      imageRounding: 8,
+      shadowBlur: 10,
+      watermarkFont: 'Alex Brush' as const,
+      watermarkPosition: 'bottom-right' as const,
+      watermarkSize: 2.5,
+    };
+
+    const preview = computeFrameGeometry(3000, 2000, 400, 500, settings);
+    const highRes = computeFrameGeometry(3000, 2000, 1600, 2000, settings);
+
+    expect(preview.drawW / 400).toBeCloseTo(highRes.drawW / 1600, 5);
+    expect(preview.drawH / 500).toBeCloseTo(highRes.drawH / 2000, 5);
+    expect(preview.drawX / 400).toBeCloseTo(highRes.drawX / 1600, 5);
+    expect(preview.drawY / 500).toBeCloseTo(highRes.drawY / 2000, 5);
+    expect(preview.frameRadiusPx / 500).toBeCloseTo(highRes.frameRadiusPx / 2000, 5);
+    expect(preview.imageRadiusPx / 500).toBeCloseTo(highRes.imageRadiusPx / 2000, 5);
+    expect(preview.shadowBlurPx / 500).toBeCloseTo(highRes.shadowBlurPx / 2000, 5);
+    expect(preview.shadowOffsetYPx / 500).toBeCloseTo(highRes.shadowOffsetYPx / 2000, 5);
+    expect(preview.watermarkFontSizePx / 500).toBeCloseTo(highRes.watermarkFontSizePx / 2000, 5);
+    expect(preview.watermarkX / 400).toBeCloseTo(highRes.watermarkX / 1600, 5);
+    expect(preview.watermarkY / 500).toBeCloseTo(highRes.watermarkY / 2000, 5);
+    expect(highRes.watermarkFontSizePx).toBeCloseTo(2000 * 0.025 * 1.2, 5);
   });
 });
 

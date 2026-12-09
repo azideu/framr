@@ -28,8 +28,10 @@ export function WatermarkCard({
         <label className="switch-container">
           <input
             type="checkbox"
+            role="switch"
             id="watermark-toggle"
             aria-label="Enable signature watermark"
+            aria-checked={watermarkActive}
             checked={watermarkActive}
             onChange={(e) => onUpdate({ watermarkActive: e.target.checked })}
           />
@@ -37,7 +39,11 @@ export function WatermarkCard({
         </label>
       </div>
 
-      <div className={`collapsible-panel ${watermarkActive ? 'expanded' : 'collapsed'}`}>
+      <div
+        className={`collapsible-panel ${watermarkActive ? 'expanded' : 'collapsed'}`}
+        aria-hidden={!watermarkActive}
+        inert={!watermarkActive}
+      >
         <div className="input-group">
           <label htmlFor="watermark-text">Signature Text</label>
           <input

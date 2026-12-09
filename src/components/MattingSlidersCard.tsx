@@ -38,7 +38,7 @@ export function MattingSlidersCard({
   return (
     <div className="control-card">
       <div className={`card-header${showScopeSwitcher ? ' card-header-split' : ''}`}>
-        <h2>Matting &amp; Framing Sliders</h2>
+        <h2>Matting &amp; Scale</h2>
         {showScopeSwitcher && (
           <div className="mode-switcher" role="group" aria-label="Matting edit scope">
             <button
@@ -77,7 +77,7 @@ export function MattingSlidersCard({
       <SliderField
         id="border-size-slider"
         label={editingThisPhoto ? 'Border Thickness (Shared)' : 'Border Thickness'}
-        valueText={String(borderSize)}
+        valueText={`${borderSize} / 100`}
         min={0}
         max={100}
         step={1}

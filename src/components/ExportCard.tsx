@@ -42,7 +42,7 @@ export function ExportCard({
       return (
         <>
           <i className="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>{' '}
-          {isBatch ? 'Processing Batch...' : 'Rendering Pro High-Res...'}
+          {isBatch ? 'Processing Batch…' : 'Rendering High-Res…'}
         </>
       );
     }
@@ -50,7 +50,7 @@ export function ExportCard({
     if (!isBatch) {
       return (
         <>
-          <i className="fa-solid fa-download" aria-hidden="true"></i> Download High-Res Image
+          <i className="fa-solid fa-download" aria-hidden="true"></i> Download High-Res Photo
         </>
       );
     }
@@ -75,7 +75,7 @@ export function ExportCard({
     return (
       <>
         <i className="fa-solid fa-download" aria-hidden="true"></i> Download All ({batchCount}{' '}
-        {batchCount === 1 ? 'Image' : 'Images'})
+        {batchCount === 1 ? 'Photo' : 'Photos'})
       </>
     );
   };
@@ -83,8 +83,7 @@ export function ExportCard({
   return (
     <div className="control-card download-card-main">
       <div className="card-header">
-        <span className="step-num">3</span>
-        <h2>Export Settings</h2>
+        <h2>Export</h2>
       </div>
 
       <div className="grid-2-col">
@@ -112,7 +111,7 @@ export function ExportCard({
             onChange={(v) => onUpdateExport({ exportQuality: Math.round(v) })}
             size="small"
             wrapperClassName="input-group"
-            valueClassName=""
+            valueClassName="slider-value"
           />
         )}
       </div>

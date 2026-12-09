@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { FrameSettings } from '../types/framr';
 import { SliderField } from './SliderField';
 
@@ -16,57 +17,84 @@ export function CornersShadowsCard({
   shadowOpacity,
   onUpdate,
 }: CornersShadowsCardProps) {
+  const hasActiveValues = frameRounding > 0 || imageRounding > 0 || shadowBlur > 0;
+  const [isOpen, setIsOpen] = useState(hasActiveValues);
+
+  useEffect(() => {
+    if (hasActiveValues) {
+      setIsOpen(true);
+    }
+  }, [hasActiveValues]);
+
   return (
     <div className="control-card">
-      <div className="card-header">
-        <h2>Corners &amp; Shadows</h2>
-      </div>
+      <button
+        type="button"
+        className="card-collapse-trigger"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+      >
+        <span className="card-collapse-title">Corners &amp; Shadows</span>
+        <span className="card-collapse-meta">
+          {hasActiveValues && !isOpen ? 'Active · ' : ''}
+          <i
+            className={`fa-solid ${isOpen ? 'fa-chevron-up' : 'fa-chevron-down'}`}
+            aria-hidden="true"
+          ></i>
+        </span>
+      </button>
 
-      <SliderField
-        id="frame-rounding-slider"
-        label="Frame Rounding"
-        valueText={`${frameRounding}px`}
-        min={0}
-        max={40}
-        step={1}
-        value={frameRounding}
-        onChange={(v) => onUpdate({ frameRounding: Math.round(v) })}
-      />
-
-      <SliderField
-        id="image-rounding-slider"
-        label="Inner Image Rounding"
-        valueText={`${imageRounding}px`}
-        min={0}
-        max={40}
-        step={1}
-        value={imageRounding}
-        onChange={(v) => onUpdate({ imageRounding: Math.round(v) })}
-      />
-
-      <SliderField
-        id="shadow-blur-slider"
-        label="Print Matte Drop Shadow"
-        valueText={`${shadowBlur}px`}
-        min={0}
-        max={50}
-        step={1}
-        value={shadowBlur}
-        onChange={(v) => onUpdate({ shadowBlur: Math.round(v) })}
-      />
-
-      {shadowBlur > 0 && (
+      <div
+        className={`collapsible-panel ${isOpen ? 'expanded' : 'collapsed'}`}
+        aria-hidden={!isOpen}
+        inert={!isOpen}
+      >
         <SliderField
-          id="shadow-opacity-slider"
-          label="Shadow Intensity"
-          valueText={`${shadowOpacity}%`}
+          id="frame-rounding-slider"
+          label="Frame Rounding"
+          valueText={`${frameRounding}px`}
           min={0}
-          max={100}
+          max={40}
           step={1}
-          value={shadowOpacity}
-          onChange={(v) => onUpdate({ shadowOpacity: Math.round(v) })}
+          value={frameRounding}
+          onChange={(v) => onUpdate({ frameRounding: Math.round(v) })}
         />
-      )}
+
+        <SliderField
+          id="image-rounding-slider"
+          label="Inner Image Rounding"
+          valueText={`${imageRounding}px`}
+          min={0}
+          max={40}
+          step={1}
+          value={imageRounding}
+          onChange={(v) => onUpdate({ imageRounding: Math.round(v) })}
+        />
+
+        <SliderField
+          id="shadow-blur-slider"
+          label="Print Matte Drop Shadow"
+          valueText={`${shadowBlur}px`}
+          min={0}
+          max={50}
+          step={1}
+          value={shadowBlur}
+          onChange={(v) => onUpdate({ shadowBlur: Math.round(v) })}
+        />
+
+        {shadowBlur > 0 && (
+          <SliderField
+            id="shadow-opacity-slider"
+            label="Shadow Intensity"
+            valueText={`${shadowOpacity}%`}
+            min={0}
+            max={100}
+            step={1}
+            value={shadowOpacity}
+            onChange={(v) => onUpdate({ shadowOpacity: Math.round(v) })}
+          />
+        )}
+      </div>
     </div>
   );
 }

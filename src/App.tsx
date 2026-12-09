@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { Header } from './components/Header';
 import { PreviewViewport } from './components/PreviewViewport';
 import { Sidebar } from './components/Sidebar';
@@ -7,9 +7,7 @@ import { useExporter } from './hooks/useExporter';
 import { useFramrApp } from './hooks/useFramrApp';
 
 export function App() {
-  const previewOuterRef = useRef<HTMLDivElement | null>(null);
-  const exporter = useExporter();
-
+  const exporter = useExporter((notice) => framr.showToast(notice.kind, notice.message));
   const framr = useFramrApp(exporter.isExporting, exporter.resetProgress);
 
   const failedCount = useMemo(
@@ -24,7 +22,6 @@ export function App() {
         framr.batchItems,
         framr.frameSettings,
         framr.exportSettings,
-        previewOuterRef,
         framr.updateBatchItemStatus,
         framr.resetBatchStatuses,
       );
@@ -33,7 +30,6 @@ export function App() {
         framr.loadedImage,
         framr.frameSettings,
         framr.exportSettings,
-        previewOuterRef,
       );
     }
   };
@@ -44,7 +40,6 @@ export function App() {
       framr.batchItems,
       framr.frameSettings,
       framr.exportSettings,
-      previewOuterRef,
       framr.updateBatchItemStatus,
       framr.resetBatchStatuses,
       { onlyFailed: true },
@@ -60,6 +55,7 @@ export function App() {
           batchCount={framr.batchItems.length}
           failedCount={failedCount}
           activeSampleId={framr.singleImageMeta.sampleId}
+          hasCustomSingleImage={framr.hasCustomSingleImage}
           hasLoadedImage={Boolean(framr.loadedImage.element)}
           hasActiveBatchItem={Boolean(framr.activeBatchItem)}
           isExporting={exporter.isExporting}
@@ -74,7 +70,6 @@ export function App() {
           onModeChange={(nextMode) => framr.setMode(nextMode)}
           onFilesImport={framr.handleFilesImport}
           onSelectSample={framr.selectSample}
-          onLoadSampleBatch={framr.loadSampleBatch}
           onApplyPreset={framr.applyPreset}
           onScopeChange={framr.setMattingScope}
           onUpdateFrame={framr.updateFrameSetting}
@@ -94,9 +89,11 @@ export function App() {
           selectedIds={framr.selectedBatchIds}
           failedCount={failedCount}
           undoBanner={framr.undoBanner}
+          toast={framr.toast}
           isExporting={exporter.isExporting}
-          previewOuterRef={previewOuterRef}
           onReset={framr.resetToDefaults}
+          onUndoReset={framr.undoResetSettings}
+          onDismissToast={framr.dismissToast}
           onSelectBatchItem={(idx, modifiers) => framr.selectBatchItem(idx, undefined, modifiers)}
           onRemoveBatchItem={framr.removeBatchItem}
           onRemoveSelected={framr.removeSelectedBatchItems}

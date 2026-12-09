@@ -5,26 +5,29 @@ import type { AppMode } from '../types/framr';
 interface UploadCardProps {
   mode: AppMode;
   activeSampleId: string | null;
+  hasCustomSingleImage: boolean;
+  batchCount: number;
   isExporting: boolean;
   onModeChange: (mode: AppMode) => void;
   onFilesImport: (files: FileList | File[]) => void;
   onSelectSample: (sample: SamplePhoto) => void;
-  onLoadSampleBatch: () => void;
 }
 
 export function UploadCard({
   mode,
   activeSampleId,
+  hasCustomSingleImage,
+  batchCount,
   isExporting,
   onModeChange,
   onFilesImport,
   onSelectSample,
-  onLoadSampleBatch,
 }: UploadCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const isBatch = mode === 'batch';
+  const isCompactDrop = isBatch ? batchCount > 0 : hasCustomSingleImage;
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -54,10 +57,7 @@ export function UploadCard({
   return (
     <div className="control-card upload-card">
       <div className="card-header card-header-split">
-        <div className="card-header-title">
-          <span className="step-num">1</span>
-          <h2 id="upload-card-title">{isBatch ? 'Import Photos' : 'Import Photo'}</h2>
-        </div>
+        <h2 id="upload-card-title">{isBatch ? 'Import Photos' : 'Import Photo'}</h2>
         <div className="mode-switcher" role="group" aria-label="Editing mode">
           <button
             type="button"
@@ -81,7 +81,7 @@ export function UploadCard({
       </div>
 
       <div
-        className={`drop-zone${isDragOver ? ' drag-over' : ''}`}
+        className={`drop-zone${isDragOver ? ' drag-over' : ''}${isCompactDrop ? ' compact' : ''}`}
         onDragEnter={handleDragEnterOrOver}
         onDragOver={handleDragEnterOrOver}
         onDragLeave={handleDragLeave}
@@ -93,22 +93,22 @@ export function UploadCard({
           id="image-input"
           accept="image/*"
           multiple
+          aria-label={isBatch ? 'Import photos for batch framing' : 'Import photo'}
           className="file-input"
           disabled={isExporting}
           onChange={handleFileChange}
         />
         <div className="drop-zone-content">
-          <i className="fa-solid fa-cloud-arrow-up upload-icon" aria-hidden="true"></i>
+          <i className="fa-solid fa-folder-open upload-icon" aria-hidden="true"></i>
           <p className="upload-text">
-            {isBatch ? 'Drag & drop multiple photos here' : 'Drag & drop your photo here'}
+            {isBatch ? 'Drop multiple photos here' : 'Drop a photo here'}
           </p>
           <p className="upload-subtext">
-            or <span>{isBatch ? 'browse multiple files' : 'browse files'}</span>
+            or <span>{isBatch ? 'choose local files' : 'choose local file'}</span>
           </p>
           <p className="upload-formats">
-            {isBatch
-              ? 'Select multiple JPG, PNG, WebP (Batch high-res export)'
-              : 'Supports JPG, PNG, WebP (High-Res preserved)'}
+            <i className="fa-solid fa-lock" aria-hidden="true"></i> 100% local · Photos never leave
+            your browser
           </p>
         </div>
       </div>
@@ -134,16 +134,6 @@ export function UploadCard({
             );
           })}
         </div>
-        {isBatch && (
-          <button
-            type="button"
-            className="sample-batch-btn"
-            disabled={isExporting}
-            onClick={onLoadSampleBatch}
-          >
-            <i className="fa-solid fa-layer-group" aria-hidden="true"></i> Load Sample Set (2)
-          </button>
-        )}
       </div>
     </div>
   );

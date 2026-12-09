@@ -12,16 +12,21 @@ import { reorderArray, resolveItemFrameSettings } from '../engine/layout';
 import { ThumbnailGenerator } from '../engine/thumbnailGenerator';
 import type {
   AppMode,
+  AppToast,
+  BatchExportMode,
   BatchItem,
   BatchItemOverrides,
   BatchItemStatus,
   BatchUndoState,
+  ExportFormat,
   ExportSettings,
   FrameSettings,
   LoadedImageState,
   MattingEditScope,
   PresetId,
   SingleImageMeta,
+  WatermarkFont,
+  WatermarkPosition,
 } from '../types/framr';
 
 const INITIAL_SINGLE_META: SingleImageMeta = {
@@ -33,12 +38,72 @@ const INITIAL_SINGLE_META: SingleImageMeta = {
 };
 
 const UNDO_WINDOW_MS = 6000;
+const TOAST_DURATION_MS = 5000;
+const PREFS_STORAGE_KEY = 'framr.prefs.v1';
+
+interface StoredPrefs {
+  watermarkText?: string;
+  watermarkFont?: WatermarkFont;
+  watermarkPosition?: WatermarkPosition;
+  exportFormat?: ExportFormat;
+  exportQuality?: number;
+  batchExportMode?: BatchExportMode;
+}
+
+function loadStoredPrefs(): StoredPrefs {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const prefs: StoredPrefs = {};
+
+    if (typeof parsed.watermarkText === 'string') {
+      prefs.watermarkText = parsed.watermarkText;
+    }
+    if (
+      parsed.watermarkFont === 'EB Garamond' ||
+      parsed.watermarkFont === 'Inter' ||
+      parsed.watermarkFont === 'Alex Brush'
+    ) {
+      prefs.watermarkFont = parsed.watermarkFont;
+    }
+    if (
+      parsed.watermarkPosition === 'bottom-center' ||
+      parsed.watermarkPosition === 'bottom-right' ||
+      parsed.watermarkPosition === 'bottom-left'
+    ) {
+      prefs.watermarkPosition = parsed.watermarkPosition;
+    }
+    if (parsed.exportFormat === 'image/jpeg' || parsed.exportFormat === 'image/png') {
+      prefs.exportFormat = parsed.exportFormat;
+    }
+    if (
+      typeof parsed.exportQuality === 'number' &&
+      parsed.exportQuality >= 70 &&
+      parsed.exportQuality <= 100
+    ) {
+      prefs.exportQuality = Math.round(parsed.exportQuality);
+    }
+    if (parsed.batchExportMode === 'zip' || parsed.batchExportMode === 'individual') {
+      prefs.batchExportMode = parsed.batchExportMode;
+    }
+    return prefs;
+  } catch {
+    return {};
+  }
+}
 
 interface PendingUndoSnapshot {
   items: BatchItem[];
   activeIndex: number;
   removedItems: BatchItem[];
   timerId: number;
+}
+
+interface PendingResetSnapshot {
+  frameSettings: FrameSettings;
+  mattingScope: MattingEditScope;
+  overridesById: Map<number, BatchItemOverrides>;
 }
 
 export interface SelectModifiers {
@@ -55,9 +120,33 @@ function revokeBatchItemUrls(items: BatchItem[]): void {
 }
 
 export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) {
+  const initialPrefs = useMemo(() => loadStoredPrefs(), []);
+
   const [mode, setModeState] = useState<AppMode>('single');
-  const [frameSettings, setFrameSettings] = useState<FrameSettings>(DEFAULT_FRAME_SETTINGS);
-  const [exportSettings, setExportSettings] = useState<ExportSettings>(DEFAULT_EXPORT_SETTINGS);
+  const [frameSettings, setFrameSettings] = useState<FrameSettings>(() => ({
+    ...DEFAULT_FRAME_SETTINGS,
+    ...(initialPrefs.watermarkText !== undefined
+      ? { watermarkText: initialPrefs.watermarkText }
+      : {}),
+    ...(initialPrefs.watermarkFont !== undefined
+      ? { watermarkFont: initialPrefs.watermarkFont }
+      : {}),
+    ...(initialPrefs.watermarkPosition !== undefined
+      ? { watermarkPosition: initialPrefs.watermarkPosition }
+      : {}),
+  }));
+  const [exportSettings, setExportSettings] = useState<ExportSettings>(() => ({
+    ...DEFAULT_EXPORT_SETTINGS,
+    ...(initialPrefs.exportFormat !== undefined
+      ? { exportFormat: initialPrefs.exportFormat }
+      : {}),
+    ...(initialPrefs.exportQuality !== undefined
+      ? { exportQuality: initialPrefs.exportQuality }
+      : {}),
+    ...(initialPrefs.batchExportMode !== undefined
+      ? { batchExportMode: initialPrefs.batchExportMode }
+      : {}),
+  }));
   const [mattingScope, setMattingScope] = useState<MattingEditScope>('all');
   const [singleImageMeta, setSingleImageMeta] = useState<SingleImageMeta>(INITIAL_SINGLE_META);
   const [hasCustomSingleImage, setHasCustomSingleImage] = useState(false);
@@ -65,6 +154,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
   const [activeBatchIndex, setActiveBatchIndex] = useState(-1);
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<number>>(() => new Set());
   const [undoBanner, setUndoBanner] = useState<BatchUndoState>(null);
+  const [toast, setToast] = useState<AppToast>(null);
   const [loadedImage, setLoadedImage] = useState<LoadedImageState>({
     element: null,
     src: SAMPLES[0].src,
@@ -78,6 +168,12 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
+
+  const frameSettingsRef = useRef(frameSettings);
+  frameSettingsRef.current = frameSettings;
+
+  const mattingScopeRef = useRef(mattingScope);
+  mattingScopeRef.current = mattingScope;
 
   const singleImageMetaRef = useRef(singleImageMeta);
   singleImageMetaRef.current = singleImageMeta;
@@ -100,6 +196,9 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
   loadedImageRef.current = loadedImage;
 
   const pendingUndoRef = useRef<PendingUndoSnapshot | null>(null);
+  const pendingResetRef = useRef<PendingResetSnapshot | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const nextToastIdRef = useRef(1);
   const nextBatchItemIdRef = useRef(1);
   const loadRequestSeqRef = useRef(0);
 
@@ -115,6 +214,62 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     });
   }
 
+  // Persist non-blob studio preferences
+  useEffect(() => {
+    try {
+      const payload: StoredPrefs = {
+        watermarkText: frameSettings.watermarkText,
+        watermarkFont: frameSettings.watermarkFont,
+        watermarkPosition: frameSettings.watermarkPosition,
+        exportFormat: exportSettings.exportFormat,
+        exportQuality: exportSettings.exportQuality,
+        batchExportMode: exportSettings.batchExportMode,
+      };
+      window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota/privacy restrictions
+    }
+  }, [
+    frameSettings.watermarkText,
+    frameSettings.watermarkFont,
+    frameSettings.watermarkPosition,
+    exportSettings.exportFormat,
+    exportSettings.exportQuality,
+    exportSettings.batchExportMode,
+  ]);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    pendingResetRef.current = null;
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (
+      kind: 'info' | 'success' | 'error',
+      message: string,
+      options?: { canUndoReset?: boolean; durationMs?: number },
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      if (!options?.canUndoReset) {
+        pendingResetRef.current = null;
+      }
+      const id = nextToastIdRef.current++;
+      setToast({ id, kind, message, canUndoReset: options?.canUndoReset });
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        pendingResetRef.current = null;
+        setToast(null);
+      }, options?.durationMs ?? TOAST_DURATION_MS);
+    },
+    [],
+  );
+
   const clearSelection = useCallback(() => {
     setSelectedBatchIds((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
@@ -128,34 +283,43 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     setUndoBanner(null);
   }, []);
 
-  const loadImage = useCallback((src: string, name: string) => {
-    const reqId = ++loadRequestSeqRef.current;
-    loadImageElement(src)
-      .then((img) => {
-        if (reqId !== loadRequestSeqRef.current) return;
-        setLoadedImage({
-          element: img,
-          src,
-          name,
-          width: img.width,
-          height: img.height,
+  const loadImage = useCallback(
+    (src: string, name: string) => {
+      const reqId = ++loadRequestSeqRef.current;
+      loadImageElement(src)
+        .then((img) => {
+          if (reqId !== loadRequestSeqRef.current) return;
+          setLoadedImage({
+            element: img,
+            src,
+            name,
+            width: img.width,
+            height: img.height,
+          });
+        })
+        .catch(() => {
+          if (reqId !== loadRequestSeqRef.current) return;
+          showToast(
+            'error',
+            `Could not decode "${name}". Please choose a valid JPG, PNG, or WebP photo.`,
+          );
         });
-      })
-      .catch(() => {
-        if (reqId !== loadRequestSeqRef.current) return;
-        alert('Failed to load image. If importing from local directory, ensure it is a valid format.');
-      });
-  }, []);
+    },
+    [showToast],
+  );
 
   // Load initial sample image on mount
   useEffect(() => {
     loadImage(SAMPLES[0].src, SAMPLES[0].name);
   }, [loadImage]);
 
-  // Revoke any remaining object URLs on unmount
+  // Revoke any remaining object URLs & clear timers on unmount
   useEffect(() => {
     return () => {
       thumbnailGeneratorRef.current?.clear();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
       const pending = pendingUndoRef.current;
       if (pending) {
         window.clearTimeout(pending.timerId);
@@ -296,7 +460,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         (file) => file.type && file.type.startsWith('image/'),
       );
       if (validFiles.length === 0) {
-        alert('Please upload valid image files (JPEG, PNG, WebP).');
+        showToast('error', 'No supported images found. Please select JPG, PNG, or WebP photos.');
         return;
       }
 
@@ -339,7 +503,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
       thumbnailGeneratorRef.current?.enqueue(newlyAdded);
     },
-    [clearSelection, commitPendingUndo, loadImage, selectBatchItem, setMode, updateSingleMeta],
+    [clearSelection, commitPendingUndo, loadImage, selectBatchItem, setMode, showToast, updateSingleMeta],
   );
 
   const selectSample = useCallback(
@@ -659,6 +823,18 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
   );
 
   const resetToDefaults = useCallback(() => {
+    const overridesById = new Map<number, BatchItemOverrides>();
+    for (const item of batchItemsRef.current) {
+      if (item.overrides) {
+        overridesById.set(item.id, { ...item.overrides });
+      }
+    }
+    pendingResetRef.current = {
+      frameSettings: frameSettingsRef.current,
+      mattingScope: mattingScopeRef.current,
+      overridesById,
+    };
+
     setFrameSettings(DEFAULT_FRAME_SETTINGS);
     setMattingScope('all');
     setBatchItems((prev) => {
@@ -672,6 +848,31 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         errorMessage: undefined,
       }));
     });
+    showToast('info', 'Reset framing settings to defaults', {
+      canUndoReset: true,
+      durationMs: UNDO_WINDOW_MS,
+    });
+  }, [showToast]);
+
+  const undoResetSettings = useCallback(() => {
+    const snapshot = pendingResetRef.current;
+    if (!snapshot) return;
+    pendingResetRef.current = null;
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+    setFrameSettings(snapshot.frameSettings);
+    setMattingScope(snapshot.mattingScope);
+    if (snapshot.overridesById.size > 0) {
+      setBatchItems((prev) =>
+        prev.map((item) => {
+          const saved = snapshot.overridesById.get(item.id);
+          return saved ? { ...item, overrides: saved, status: 'idle', errorMessage: undefined } : item;
+        }),
+      );
+    }
   }, []);
 
   const activeBatchItem = useMemo(
@@ -687,7 +888,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     [activeBatchItem, frameSettings, mode],
   );
 
-  // Keyboard navigation in batch mode
+  // Keyboard navigation & Alt+Arrow reordering in batch mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (modeRef.current !== 'batch' || isExportingRef.current) return;
@@ -702,10 +903,21 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
       if (batchItemsRef.current.length <= 1) return;
 
-      if (e.key === 'ArrowLeft' && activeBatchIndexRef.current > 0) {
+      if (e.altKey && e.key === 'ArrowLeft' && activeBatchIndexRef.current > 0) {
+        e.preventDefault();
+        reorderBatchItems(activeBatchIndexRef.current, activeBatchIndexRef.current - 1);
+      } else if (
+        e.altKey &&
+        e.key === 'ArrowRight' &&
+        activeBatchIndexRef.current < batchItemsRef.current.length - 1
+      ) {
+        e.preventDefault();
+        reorderBatchItems(activeBatchIndexRef.current, activeBatchIndexRef.current + 1);
+      } else if (!e.altKey && e.key === 'ArrowLeft' && activeBatchIndexRef.current > 0) {
         e.preventDefault();
         selectBatchItem(activeBatchIndexRef.current - 1);
       } else if (
+        !e.altKey &&
         e.key === 'ArrowRight' &&
         activeBatchIndexRef.current < batchItemsRef.current.length - 1
       ) {
@@ -725,7 +937,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [clearSelection, selectBatchItem]);
+  }, [clearSelection, reorderBatchItems, selectBatchItem]);
 
   return {
     mode,
@@ -735,11 +947,13 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     mattingScope,
     setMattingScope,
     singleImageMeta,
+    hasCustomSingleImage,
     batchItems,
     activeBatchIndex,
     activeBatchItem,
     selectedBatchIds,
     undoBanner,
+    toast,
     loadedImage,
     setMode,
     handleFilesImport,
@@ -753,6 +967,9 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     clearBatch,
     undoLastRemoval,
     dismissUndo,
+    showToast,
+    dismissToast,
+    undoResetSettings,
     updateBatchItemStatus,
     resetBatchStatuses,
     updateActiveItemOverride,
