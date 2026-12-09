@@ -4,6 +4,7 @@ import {
   loadImageElement,
   renderHighResCanvas,
 } from '../engine/canvasRenderer';
+import { resolveItemFrameSettings } from '../engine/layout';
 import {
   crc32,
   createZipBlob,
@@ -111,10 +112,14 @@ export function useExporter() {
       frameSettings: FrameSettings,
       exportSettings: ExportSettings,
       previewOuterRef: RefObject<HTMLDivElement | null>,
-      onItemStatusChange: (id: number, status: BatchItemStatus) => void,
+      onItemStatusChange: (id: number, status: BatchItemStatus, errorMessage?: string) => void,
       onResetStatuses: () => void,
+      options?: { onlyFailed?: boolean },
     ) => {
-      const total = batchItems.length;
+      const targetItems = options?.onlyFailed
+        ? batchItems.filter((item) => item.status === 'error')
+        : batchItems;
+      const total = targetItems.length;
       if (isExportingRef.current || total === 0) return;
 
       const startTime = performance.now();
@@ -126,14 +131,18 @@ export function useExporter() {
       cancelRequestedRef.current = false;
       isExportingRef.current = true;
       setIsExporting(true);
-      onResetStatuses();
+      if (!options?.onlyFailed) {
+        onResetStatuses();
+      }
 
       setProgress({
         visible: true,
-        label: 'Starting batch export...',
+        label: options?.onlyFailed ? 'Retrying failed exports...' : 'Starting batch export...',
         completed: 0,
         total,
-        liveStatus: `Starting batch export of ${total} images.`,
+        liveStatus: options?.onlyFailed
+          ? `Retrying ${total} failed ${total === 1 ? 'image' : 'images'}.`
+          : `Starting batch export of ${total} images.`,
         canCancel: true,
         cancelling: false,
       });
@@ -142,7 +151,7 @@ export function useExporter() {
       const extension = mimeType === 'image/png' ? 'png' : 'jpg';
       const qualityVal = exportSettings.exportQuality / 100;
       const usedNames = new Set<string>();
-      const outFilenames = batchItems.map((item) =>
+      const outFilenames = targetItems.map((item) =>
         getUniqueFramedFilename(item.name, extension, usedNames),
       );
       const zipEntries: (ZipEntry | undefined)[] = new Array(total);
@@ -152,20 +161,20 @@ export function useExporter() {
       let errorCount = 0;
 
       const previewRef = getPreviewRef(previewOuterRef);
-      const workerSettings: WorkerRenderSettings = {
-        canvasRatio: frameSettings.canvasRatio,
-        borderColor: frameSettings.borderColor,
-        borderSize: frameSettings.borderSize,
-        imageScale: frameSettings.imageScale,
-        verticalOffset: frameSettings.verticalOffset,
-        frameRounding: frameSettings.frameRounding,
-        imageRounding: frameSettings.imageRounding,
-        shadowBlur: frameSettings.shadowBlur,
-        shadowOpacity: frameSettings.shadowOpacity,
+      const buildWorkerSettings = (itemSettings: FrameSettings): WorkerRenderSettings => ({
+        canvasRatio: itemSettings.canvasRatio,
+        borderColor: itemSettings.borderColor,
+        borderSize: itemSettings.borderSize,
+        imageScale: itemSettings.imageScale,
+        verticalOffset: itemSettings.verticalOffset,
+        frameRounding: itemSettings.frameRounding,
+        imageRounding: itemSettings.imageRounding,
+        shadowBlur: itemSettings.shadowBlur,
+        shadowOpacity: itemSettings.shadowOpacity,
         exportFormat: mimeType,
         exportQuality: exportSettings.exportQuality,
         previewRef,
-      };
+      });
 
       const canUseWorkers =
         typeof Worker !== 'undefined' &&
@@ -217,7 +226,8 @@ export function useExporter() {
               }
 
               const idx = nextIdx++;
-              const item = batchItems[idx];
+              const item = targetItems[idx];
+              const itemSettings = resolveItemFrameSettings(frameSettings, item);
               onItemStatusChange(item.id, 'processing');
               setProgress((prev) => ({
                 ...prev,
@@ -233,7 +243,7 @@ export function useExporter() {
                 } catch {
                   try {
                     const img = await loadImageElement(item.src);
-                    const canvas = renderHighResCanvas(img, frameSettings, previewRef);
+                    const canvas = renderHighResCanvas(img, itemSettings, previewRef);
                     const blob = await canvasToBlob(canvas, mimeType, qualityVal);
                     canvas.width = 1;
                     canvas.height = 1;
@@ -247,8 +257,9 @@ export function useExporter() {
                     onItemStatusChange(item.id, 'done');
                     succeededCount++;
                   } catch (err) {
+                    const msg = err instanceof Error && err.message ? err.message : 'Failed to render image';
                     console.error(`Failed to render batch item ${item.name}:`, err);
-                    onItemStatusChange(item.id, 'error');
+                    onItemStatusChange(item.id, 'error', msg);
                     errorCount++;
                   }
                   completedCount++;
@@ -289,7 +300,7 @@ export function useExporter() {
                   succeededCount++;
                 } else {
                   console.error(`Failed to render batch item ${item.name}:`, res.error);
-                  onItemStatusChange(item.id, 'error');
+                  onItemStatusChange(item.id, 'error', res.error);
                   errorCount++;
                 }
 
@@ -300,7 +311,7 @@ export function useExporter() {
 
               worker.onerror = (err) => {
                 console.error(`Worker error on ${item.name}:`, err);
-                onItemStatusChange(item.id, 'error');
+                onItemStatusChange(item.id, 'error', err.message || 'Worker render error');
                 errorCount++;
                 completedCount++;
                 setProgress((prev) => ({ ...prev, completed: completedCount }));
@@ -308,7 +319,11 @@ export function useExporter() {
                 finishPoolIfDone();
               };
 
-              const req: WorkerRequest = { id: idx, blob: sourceBlob, settings: workerSettings };
+              const req: WorkerRequest = {
+                id: idx,
+                blob: sourceBlob,
+                settings: buildWorkerSettings(itemSettings),
+              };
               worker.postMessage(req);
             };
 
@@ -323,7 +338,8 @@ export function useExporter() {
           for (let i = 0; i < total; i++) {
             if (cancelRequestedRef.current) break;
 
-            const item = batchItems[i];
+            const item = targetItems[i];
+            const itemSettings = resolveItemFrameSettings(frameSettings, item);
             onItemStatusChange(item.id, 'processing');
             setProgress((prev) => ({
               ...prev,
@@ -342,7 +358,7 @@ export function useExporter() {
                 sourceImg = await loadImageElement(item.src);
               }
 
-              renderHighResCanvas(sourceImg, frameSettings, previewRef, sharedCanvas);
+              renderHighResCanvas(sourceImg, itemSettings, previewRef, sharedCanvas);
               if (bitmap) {
                 bitmap.close();
                 bitmap = null;
@@ -372,8 +388,9 @@ export function useExporter() {
                   // ignore
                 }
               }
+              const msg = err instanceof Error && err.message ? err.message : 'Failed to render image';
               console.error(`Failed to render batch item ${item.name}:`, err);
-              onItemStatusChange(item.id, 'error');
+              onItemStatusChange(item.id, 'error', msg);
               errorCount++;
             }
 
@@ -405,7 +422,8 @@ export function useExporter() {
             )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
             const validEntries = zipEntries.filter((e): e is ZipEntry => Boolean(e));
             const zipBlob = createZipBlob(validEntries);
-            triggerBlobDownload(zipBlob, `framr_batch_${stamp}.zip`);
+            const zipPrefix = options?.onlyFailed ? 'framr_retry' : 'framr_batch';
+            triggerBlobDownload(zipBlob, `${zipPrefix}_${stamp}.zip`);
           }
 
           const summary =

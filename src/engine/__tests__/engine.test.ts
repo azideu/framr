@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_FRAME_SETTINGS } from '../../constants/framr';
+import type { BatchItem } from '../../types/framr';
 import { hexToRgb, isColorDark } from '../color';
 import {
   calculateExportDimensions,
   computePreviewPaddingPercent,
   getBorderRatio,
+  hasItemOverrides,
+  reorderArray,
+  resolveItemFrameSettings,
 } from '../layout';
-import { crc32, createZipBlob, getUniqueFramedFilename } from '../zip';
+import {
+  crc32,
+  createZipBlob,
+  formatFilmstripFilename,
+  getUniqueFramedFilename,
+} from '../zip';
 
 describe('color utilities', () => {
   it('parses 6-digit, 3-digit, and invalid hex values', () => {
@@ -56,6 +66,39 @@ describe('layout solver', () => {
       (0.05 / 0.5) * 100,
     );
   });
+
+  it('detects and resolves per-photo framing overrides without mutating base settings', () => {
+    const baseItem: BatchItem = {
+      id: 1,
+      file: null,
+      src: 'a.png',
+      thumbUrl: null,
+      isObjectUrl: false,
+      name: 'a.png',
+      status: 'idle',
+    };
+    expect(hasItemOverrides(baseItem)).toBe(false);
+    expect(resolveItemFrameSettings(DEFAULT_FRAME_SETTINGS, baseItem)).toBe(
+      DEFAULT_FRAME_SETTINGS,
+    );
+
+    const partialItem: BatchItem = {
+      ...baseItem,
+      overrides: { verticalOffset: -8 },
+    };
+    expect(hasItemOverrides(partialItem)).toBe(true);
+    const resolved = resolveItemFrameSettings(DEFAULT_FRAME_SETTINGS, partialItem);
+    expect(resolved.verticalOffset).toBe(-8);
+    expect(resolved.imageScale).toBe(DEFAULT_FRAME_SETTINGS.imageScale);
+    expect(DEFAULT_FRAME_SETTINGS.verticalOffset).toBe(0);
+  });
+
+  it('reorders arrays immutably and handles edge indices', () => {
+    expect(reorderArray(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd']);
+    expect(reorderArray(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
+    expect(reorderArray(['a', 'b'], 0, 0)).toEqual(['a', 'b']);
+    expect(reorderArray(['a', 'b'], -1, 1)).toEqual(['a', 'b']);
+  });
 });
 
 describe('zip and filename helpers', () => {
@@ -64,6 +107,18 @@ describe('zip and filename helpers', () => {
     expect(getUniqueFramedFilename('photo.jpg', 'jpg', used)).toBe('photo_framed.jpg');
     expect(getUniqueFramedFilename('photo.png', 'jpg', used)).toBe('photo_framed_2.jpg');
     expect(getUniqueFramedFilename('noext', 'png', used)).toBe('noext_framed.png');
+  });
+
+  it('middle-truncates long camera filenames while preserving trailing digits and extension', () => {
+    expect(formatFilmstripFilename('DJI_0173.jpg')).toBe('DJI_0173.jpg');
+    const truncated = formatFilmstripFilename('DJI_20260830131952_0080_D.jpg');
+    expect(truncated.length).toBeLessThanOrEqual(14);
+    expect(truncated.endsWith('0080_D.jpg')).toBe(true);
+    expect(truncated).toContain('…');
+
+    const noExt = formatFilmstripFilename('very_long_filename_without_extension');
+    expect(noExt.length).toBeLessThanOrEqual(14);
+    expect(noExt).toContain('…');
   });
 
   it('computes standard CRC32 for 123456789', () => {

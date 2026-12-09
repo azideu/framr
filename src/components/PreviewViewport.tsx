@@ -1,7 +1,14 @@
 import type { CSSProperties, RefObject } from 'react';
 import { hexToRgb, isColorDark } from '../engine/color';
 import { calculateExportDimensions, computePreviewPaddingPercent } from '../engine/layout';
-import type { AppMode, BatchItem, FrameSettings, LoadedImageState } from '../types/framr';
+import type { SelectModifiers } from '../hooks/useFramrApp';
+import type {
+  AppMode,
+  BatchItem,
+  BatchUndoState,
+  FrameSettings,
+  LoadedImageState,
+} from '../types/framr';
 import { BatchFilmstrip } from './BatchFilmstrip';
 
 interface PreviewViewportProps {
@@ -10,11 +17,23 @@ interface PreviewViewportProps {
   loadedImage: LoadedImageState;
   batchItems: BatchItem[];
   activeBatchIndex: number;
+  selectedIds: Set<number>;
+  failedCount: number;
+  undoBanner: BatchUndoState;
   isExporting: boolean;
   previewOuterRef: RefObject<HTMLDivElement | null>;
   onReset: () => void;
-  onSelectBatchItem: (index: number) => void;
+  onSelectBatchItem: (index: number, modifiers?: SelectModifiers) => void;
   onRemoveBatchItem: (index: number) => void;
+  onRemoveSelected: () => void;
+  onClearSelection: () => void;
+  onReorderBatchItems: (fromIndex: number, toIndex: number) => void;
+  onAddFiles: (files: FileList | File[]) => void;
+  onClearBatch: () => void;
+  onLoadSampleBatch: () => void;
+  onRetryFailed: () => void;
+  onUndo: () => void;
+  onDismissUndo: () => void;
 }
 
 export function PreviewViewport({
@@ -23,11 +42,23 @@ export function PreviewViewport({
   loadedImage,
   batchItems,
   activeBatchIndex,
+  selectedIds,
+  failedCount,
+  undoBanner,
   isExporting,
   previewOuterRef,
   onReset,
   onSelectBatchItem,
   onRemoveBatchItem,
+  onRemoveSelected,
+  onClearSelection,
+  onReorderBatchItems,
+  onAddFiles,
+  onClearBatch,
+  onLoadSampleBatch,
+  onRetryFailed,
+  onUndo,
+  onDismissUndo,
 }: PreviewViewportProps) {
   const isBatch = mode === 'batch';
   const hasImage = loadedImage.width > 0 && loadedImage.height > 0;
@@ -98,7 +129,7 @@ export function PreviewViewport({
       : null;
   const batchMetaText = currentBatchItem
     ? `Batch ${activeBatchIndex + 1} / ${batchItems.length} · ${currentBatchItem.name}`
-    : 'Batch Empty · Previewing Sample';
+    : `Batch Empty · Previewing ${loadedImage.name}`;
 
   return (
     <section className="preview-viewport">
@@ -176,9 +207,21 @@ export function PreviewViewport({
         <BatchFilmstrip
           items={batchItems}
           activeIndex={activeBatchIndex}
+          selectedIds={selectedIds}
+          failedCount={failedCount}
           isExporting={isExporting}
+          undoBanner={undoBanner}
           onSelect={onSelectBatchItem}
           onRemove={onRemoveBatchItem}
+          onRemoveSelected={onRemoveSelected}
+          onClearSelection={onClearSelection}
+          onReorder={onReorderBatchItems}
+          onAddFiles={onAddFiles}
+          onClearBatch={onClearBatch}
+          onLoadSampleBatch={onLoadSampleBatch}
+          onRetryFailed={onRetryFailed}
+          onUndo={onUndo}
+          onDismissUndo={onDismissUndo}
         />
       )}
 

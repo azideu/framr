@@ -10,24 +10,28 @@ import { SliderField } from './SliderField';
 interface ExportCardProps {
   mode: AppMode;
   batchCount: number;
+  failedCount: number;
   hasLoadedImage: boolean;
   isExporting: boolean;
   exportSettings: ExportSettings;
   progress: BatchProgressState;
   onUpdateExport: (patch: Partial<ExportSettings>) => void;
   onDownload: () => void;
+  onRetryFailed: () => void;
   onCancelBatch: () => void;
 }
 
 export function ExportCard({
   mode,
   batchCount,
+  failedCount,
   hasLoadedImage,
   isExporting,
   exportSettings,
   progress,
   onUpdateExport,
   onDownload,
+  onRetryFailed,
   onCancelBatch,
 }: ExportCardProps) {
   const isBatch = mode === 'batch';
@@ -161,6 +165,17 @@ export function ExportCard({
         >
           {renderButtonContent()}
         </button>
+        {isBatch && failedCount > 0 && !isExporting && (
+          <button
+            type="button"
+            id="retry-failed-btn"
+            className="secondary-btn"
+            onClick={onRetryFailed}
+          >
+            <i className="fa-solid fa-rotate-right" aria-hidden="true"></i> Retry Failed (
+            {failedCount})
+          </button>
+        )}
         {isBatch && progress.canCancel && (
           <button
             type="button"

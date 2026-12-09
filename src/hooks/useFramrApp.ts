@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_FRAME_SETTINGS,
@@ -8,14 +8,18 @@ import {
   type SamplePhoto,
 } from '../constants/framr';
 import { loadImageElement } from '../engine/canvasRenderer';
+import { reorderArray, resolveItemFrameSettings } from '../engine/layout';
 import { ThumbnailGenerator } from '../engine/thumbnailGenerator';
 import type {
   AppMode,
   BatchItem,
+  BatchItemOverrides,
   BatchItemStatus,
+  BatchUndoState,
   ExportSettings,
   FrameSettings,
   LoadedImageState,
+  MattingEditScope,
   PresetId,
   SingleImageMeta,
 } from '../types/framr';
@@ -28,14 +32,39 @@ const INITIAL_SINGLE_META: SingleImageMeta = {
   sampleId: SAMPLES[0].id,
 };
 
+const UNDO_WINDOW_MS = 6000;
+
+interface PendingUndoSnapshot {
+  items: BatchItem[];
+  activeIndex: number;
+  removedItems: BatchItem[];
+  timerId: number;
+}
+
+export interface SelectModifiers {
+  shiftKey?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+}
+
+function revokeBatchItemUrls(items: BatchItem[]): void {
+  for (const item of items) {
+    if (item.isObjectUrl) URL.revokeObjectURL(item.src);
+    if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+  }
+}
+
 export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) {
   const [mode, setModeState] = useState<AppMode>('single');
   const [frameSettings, setFrameSettings] = useState<FrameSettings>(DEFAULT_FRAME_SETTINGS);
   const [exportSettings, setExportSettings] = useState<ExportSettings>(DEFAULT_EXPORT_SETTINGS);
+  const [mattingScope, setMattingScope] = useState<MattingEditScope>('all');
   const [singleImageMeta, setSingleImageMeta] = useState<SingleImageMeta>(INITIAL_SINGLE_META);
   const [hasCustomSingleImage, setHasCustomSingleImage] = useState(false);
   const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
   const [activeBatchIndex, setActiveBatchIndex] = useState(-1);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<Set<number>>(() => new Set());
+  const [undoBanner, setUndoBanner] = useState<BatchUndoState>(null);
   const [loadedImage, setLoadedImage] = useState<LoadedImageState>({
     element: null,
     src: SAMPLES[0].src,
@@ -62,9 +91,15 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
   const activeBatchIndexRef = useRef(activeBatchIndex);
   activeBatchIndexRef.current = activeBatchIndex;
 
+  const selectedBatchIdsRef = useRef(selectedBatchIds);
+  selectedBatchIdsRef.current = selectedBatchIds;
+
+  const selectionAnchorRef = useRef<number | null>(null);
+
   const loadedImageRef = useRef(loadedImage);
   loadedImageRef.current = loadedImage;
 
+  const pendingUndoRef = useRef<PendingUndoSnapshot | null>(null);
   const nextBatchItemIdRef = useRef(1);
   const loadRequestSeqRef = useRef(0);
 
@@ -79,6 +114,19 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
       },
     });
   }
+
+  const clearSelection = useCallback(() => {
+    setSelectedBatchIds((prev) => (prev.size === 0 ? prev : new Set()));
+  }, []);
+
+  const commitPendingUndo = useCallback(() => {
+    const pending = pendingUndoRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timerId);
+    revokeBatchItemUrls(pending.removedItems);
+    pendingUndoRef.current = null;
+    setUndoBanner(null);
+  }, []);
 
   const loadImage = useCallback((src: string, name: string) => {
     const reqId = ++loadRequestSeqRef.current;
@@ -108,14 +156,17 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
   useEffect(() => {
     return () => {
       thumbnailGeneratorRef.current?.clear();
+      const pending = pendingUndoRef.current;
+      if (pending) {
+        window.clearTimeout(pending.timerId);
+        revokeBatchItemUrls(pending.removedItems);
+        pendingUndoRef.current = null;
+      }
       const single = singleImageMetaRef.current;
       if (single.isObjectUrl) {
         URL.revokeObjectURL(single.src);
       }
-      for (const item of batchItemsRef.current) {
-        if (item.isObjectUrl) URL.revokeObjectURL(item.src);
-        if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
-      }
+      revokeBatchItemUrls(batchItemsRef.current);
     };
   }, []);
 
@@ -131,9 +182,47 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
   }, []);
 
   const selectBatchItem = useCallback(
-    (index: number, overrideItems?: BatchItem[]) => {
+    (index: number, overrideItems?: BatchItem[], modifiers?: SelectModifiers) => {
       const items = overrideItems ?? batchItemsRef.current;
       if (index < 0 || index >= items.length) return;
+
+      if (modifiers?.shiftKey) {
+        const rawAnchor =
+          selectionAnchorRef.current ??
+          (activeBatchIndexRef.current >= 0 ? activeBatchIndexRef.current : 0);
+        const anchor = Math.max(0, Math.min(rawAnchor, items.length - 1));
+        const start = Math.min(anchor, index);
+        const end = Math.max(anchor, index);
+        const range = new Set<number>();
+        for (let i = start; i <= end; i++) {
+          range.add(items[i].id);
+        }
+        selectedBatchIdsRef.current = range;
+        setSelectedBatchIds(range);
+      } else if (modifiers?.metaKey || modifiers?.ctrlKey) {
+        const nextSet = new Set(selectedBatchIdsRef.current);
+        if (nextSet.size === 0 && activeBatchIndexRef.current >= 0) {
+          const activeItem = items[activeBatchIndexRef.current];
+          if (activeItem) nextSet.add(activeItem.id);
+        }
+        const clickedId = items[index].id;
+        if (nextSet.has(clickedId)) {
+          nextSet.delete(clickedId);
+        } else {
+          nextSet.add(clickedId);
+        }
+        selectedBatchIdsRef.current = nextSet;
+        setSelectedBatchIds(nextSet);
+        selectionAnchorRef.current = index;
+      } else {
+        if (selectedBatchIdsRef.current.size > 0) {
+          const empty = new Set<number>();
+          selectedBatchIdsRef.current = empty;
+          setSelectedBatchIds(empty);
+        }
+        selectionAnchorRef.current = index;
+      }
+
       activeBatchIndexRef.current = index;
       setActiveBatchIndex(index);
       const item = items[index];
@@ -141,6 +230,13 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     },
     [loadImage],
   );
+
+  const resetBatchStatuses = useCallback(() => {
+    setBatchItems((prev) => {
+      if (!prev.some((item) => item.status !== 'idle' || item.errorMessage)) return prev;
+      return prev.map((item) => ({ ...item, status: 'idle', errorMessage: undefined }));
+    });
+  }, []);
 
   const setMode = useCallback(
     (newMode: AppMode, options?: { skipSeed?: boolean }) => {
@@ -180,14 +276,17 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
           selectBatchItem(nextActiveIdx, nextItems);
         }
       } else {
+        commitPendingUndo();
+        clearSelection();
+        setMattingScope('all');
         onResetProgress?.();
         const meta = singleImageMetaRef.current;
-        if (meta && loadedImageRef.current.name !== meta.name) {
+        if (meta && loadedImageRef.current.src !== meta.src) {
           loadImage(meta.src, meta.name);
         }
       }
     },
-    [loadImage, onResetProgress, selectBatchItem],
+    [clearSelection, commitPendingUndo, loadImage, onResetProgress, selectBatchItem],
   );
 
   const handleFilesImport = useCallback(
@@ -211,6 +310,9 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         loadImage(objectUrl, file.name);
         return;
       }
+
+      commitPendingUndo();
+      clearSelection();
 
       if (modeRef.current === 'single') {
         setMode('batch', { skipSeed: true });
@@ -237,7 +339,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
       thumbnailGeneratorRef.current?.enqueue(newlyAdded);
     },
-    [loadImage, selectBatchItem, setMode, updateSingleMeta],
+    [clearSelection, commitPendingUndo, loadImage, selectBatchItem, setMode, updateSingleMeta],
   );
 
   const selectSample = useCallback(
@@ -245,6 +347,8 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
       if (isExportingRef.current) return;
 
       if (modeRef.current === 'batch') {
+        commitPendingUndo();
+        clearSelection();
         const idx = batchItemsRef.current.length;
         const newItem: BatchItem = {
           id: nextBatchItemIdRef.current++,
@@ -267,11 +371,13 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         loadImage(sample.src, sample.name);
       }
     },
-    [loadImage, selectBatchItem, updateSingleMeta],
+    [clearSelection, commitPendingUndo, loadImage, selectBatchItem, updateSingleMeta],
   );
 
   const loadSampleBatch = useCallback(() => {
     if (isExportingRef.current) return;
+    commitPendingUndo();
+    clearSelection();
     const startIdx = batchItemsRef.current.length;
     const newItems: BatchItem[] = SAMPLES.map((sample) => ({
       id: nextBatchItemIdRef.current++,
@@ -286,7 +392,34 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     batchItemsRef.current = nextItems;
     setBatchItems(nextItems);
     selectBatchItem(startIdx, nextItems);
-  }, [selectBatchItem]);
+  }, [clearSelection, commitPendingUndo, selectBatchItem]);
+
+  const scheduleUndo = useCallback(
+    (
+      previousItems: BatchItem[],
+      previousActiveIndex: number,
+      removedItems: BatchItem[],
+      message: string,
+    ) => {
+      commitPendingUndo();
+      const timerId = window.setTimeout(() => {
+        const pending = pendingUndoRef.current;
+        if (!pending) return;
+        revokeBatchItemUrls(pending.removedItems);
+        pendingUndoRef.current = null;
+        setUndoBanner(null);
+      }, UNDO_WINDOW_MS);
+
+      pendingUndoRef.current = {
+        items: previousItems,
+        activeIndex: previousActiveIndex,
+        removedItems,
+        timerId,
+      };
+      setUndoBanner({ message, count: removedItems.length });
+    },
+    [commitPendingUndo],
+  );
 
   const removeBatchItem = useCallback(
     (index: number) => {
@@ -295,78 +428,279 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
       const removed = current[index];
       if (!removed) return;
 
-      if (removed.isObjectUrl) URL.revokeObjectURL(removed.src);
-      if (removed.thumbUrl) URL.revokeObjectURL(removed.thumbUrl);
-
+      const prevActiveIndex = activeBatchIndexRef.current;
       const nextItems = current.filter((_, i) => i !== index);
       batchItemsRef.current = nextItems;
       setBatchItems(nextItems);
+      clearSelection();
+
+      scheduleUndo(current, prevActiveIndex, [removed], `Removed ${removed.name}`);
 
       if (nextItems.length === 0) {
         activeBatchIndexRef.current = -1;
         setActiveBatchIndex(-1);
+        selectionAnchorRef.current = null;
+        const fallback = singleImageMetaRef.current;
+        loadImage(fallback.src, fallback.name);
         return;
       }
 
       const nextActive =
-        index <= activeBatchIndexRef.current
-          ? Math.max(0, activeBatchIndexRef.current - 1)
-          : activeBatchIndexRef.current;
+        index <= prevActiveIndex ? Math.max(0, prevActiveIndex - 1) : prevActiveIndex;
       selectBatchItem(nextActive, nextItems);
     },
-    [selectBatchItem],
+    [clearSelection, loadImage, scheduleUndo, selectBatchItem],
+  );
+
+  const removeSelectedBatchItems = useCallback(() => {
+    if (isExportingRef.current || selectedBatchIdsRef.current.size === 0) return;
+    const current = batchItemsRef.current;
+    const selectedSet = selectedBatchIdsRef.current;
+    const removedItems = current.filter((item) => selectedSet.has(item.id));
+    if (removedItems.length === 0) return;
+
+    const prevActiveIndex = activeBatchIndexRef.current;
+    const prevActiveItem = current[prevActiveIndex];
+    const nextItems = current.filter((item) => !selectedSet.has(item.id));
+
+    batchItemsRef.current = nextItems;
+    setBatchItems(nextItems);
+    clearSelection();
+    selectionAnchorRef.current = null;
+
+    scheduleUndo(
+      current,
+      prevActiveIndex,
+      removedItems,
+      `Removed ${removedItems.length} ${removedItems.length === 1 ? 'photo' : 'photos'}`,
+    );
+
+    if (nextItems.length === 0) {
+      activeBatchIndexRef.current = -1;
+      setActiveBatchIndex(-1);
+      const fallback = singleImageMetaRef.current;
+      loadImage(fallback.src, fallback.name);
+      return;
+    }
+
+    const survivingActiveIdx = prevActiveItem
+      ? nextItems.findIndex((item) => item.id === prevActiveItem.id)
+      : -1;
+    const nextActive =
+      survivingActiveIdx >= 0
+        ? survivingActiveIdx
+        : Math.min(Math.max(0, prevActiveIndex), nextItems.length - 1);
+    selectBatchItem(nextActive, nextItems);
+  }, [clearSelection, loadImage, scheduleUndo, selectBatchItem]);
+
+  const reorderBatchItems = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (isExportingRef.current || fromIndex === toIndex) return;
+      const current = batchItemsRef.current;
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= current.length ||
+        toIndex >= current.length
+      ) {
+        return;
+      }
+
+      const activeId = current[activeBatchIndexRef.current]?.id;
+      const nextItems = reorderArray(current, fromIndex, toIndex);
+      batchItemsRef.current = nextItems;
+      setBatchItems(nextItems);
+      clearSelection();
+
+      const nextActive =
+        activeId !== undefined
+          ? nextItems.findIndex((item) => item.id === activeId)
+          : activeBatchIndexRef.current;
+      if (nextActive >= 0) {
+        activeBatchIndexRef.current = nextActive;
+        setActiveBatchIndex(nextActive);
+        selectionAnchorRef.current = nextActive;
+      }
+    },
+    [clearSelection],
   );
 
   const clearBatch = useCallback(() => {
-    if (isExportingRef.current) return;
-    for (const item of batchItemsRef.current) {
-      if (item.isObjectUrl) URL.revokeObjectURL(item.src);
-      if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
-    }
+    if (isExportingRef.current || batchItemsRef.current.length === 0) return;
+    const current = batchItemsRef.current;
+    const prevActiveIndex = activeBatchIndexRef.current;
+
     thumbnailGeneratorRef.current?.clear();
     batchItemsRef.current = [];
     activeBatchIndexRef.current = -1;
     setBatchItems([]);
     setActiveBatchIndex(-1);
+    clearSelection();
+    selectionAnchorRef.current = null;
     onResetProgress?.();
-  }, [onResetProgress]);
 
-  const updateBatchItemStatus = useCallback((id: number, status: BatchItemStatus) => {
-    setBatchItems((prev) => prev.map((item) => (item.id === id ? { ...item, status } : item)));
+    scheduleUndo(
+      current,
+      prevActiveIndex,
+      current,
+      `Cleared ${current.length} ${current.length === 1 ? 'photo' : 'photos'}`,
+    );
+
+    const fallback = singleImageMetaRef.current;
+    loadImage(fallback.src, fallback.name);
+  }, [clearSelection, loadImage, onResetProgress, scheduleUndo]);
+
+  const undoLastRemoval = useCallback(() => {
+    if (isExportingRef.current) return;
+    const pending = pendingUndoRef.current;
+    if (!pending) return;
+
+    window.clearTimeout(pending.timerId);
+    pendingUndoRef.current = null;
+    setUndoBanner(null);
+    clearSelection();
+
+    batchItemsRef.current = pending.items;
+    setBatchItems(pending.items);
+
+    const targetIdx =
+      pending.activeIndex >= 0 && pending.activeIndex < pending.items.length
+        ? pending.activeIndex
+        : 0;
+    if (pending.items.length > 0) {
+      selectBatchItem(targetIdx, pending.items);
+      const missingThumbs = pending.items.filter((item) => item.file && !item.thumbUrl);
+      if (missingThumbs.length > 0) {
+        thumbnailGeneratorRef.current?.enqueue(missingThumbs);
+      }
+    }
+  }, [clearSelection, selectBatchItem]);
+
+  const dismissUndo = useCallback(() => {
+    commitPendingUndo();
+  }, [commitPendingUndo]);
+
+  const updateBatchItemStatus = useCallback(
+    (id: number, status: BatchItemStatus, errorMessage?: string) => {
+      setBatchItems((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, status, errorMessage } : item)),
+      );
+    },
+    [],
+  );
+
+  const updateActiveItemOverride = useCallback((patch: Partial<BatchItemOverrides>) => {
+    const idx = activeBatchIndexRef.current;
+    const target = batchItemsRef.current[idx];
+    if (!target) return;
+
+    setBatchItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== target.id) return item;
+        return {
+          ...item,
+          status: 'idle',
+          errorMessage: undefined,
+          overrides: {
+            ...item.overrides,
+            ...patch,
+          },
+        };
+      }),
+    );
   }, []);
 
-  const resetBatchStatuses = useCallback(() => {
-    setBatchItems((prev) => prev.map((item) => ({ ...item, status: 'idle' })));
+  const resetActiveItemOverrides = useCallback(() => {
+    const idx = activeBatchIndexRef.current;
+    const target = batchItemsRef.current[idx];
+    if (!target?.overrides) return;
+
+    setBatchItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== target.id) return item;
+        return {
+          ...item,
+          status: 'idle',
+          errorMessage: undefined,
+          overrides: undefined,
+        };
+      }),
+    );
   }, []);
 
-  const updateFrameSetting = useCallback((patch: Partial<FrameSettings>) => {
-    setFrameSettings((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateFrameSetting = useCallback(
+    (patch: Partial<FrameSettings>) => {
+      setFrameSettings((prev) => ({ ...prev, ...patch }));
+      resetBatchStatuses();
+    },
+    [resetBatchStatuses],
+  );
 
-  const updateExportSetting = useCallback((patch: Partial<ExportSettings>) => {
-    setExportSettings((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateExportSetting = useCallback(
+    (patch: Partial<ExportSettings>) => {
+      setExportSettings((prev) => ({ ...prev, ...patch }));
+      resetBatchStatuses();
+    },
+    [resetBatchStatuses],
+  );
 
-  const applyPreset = useCallback((presetId: PresetId) => {
-    const preset = PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    setFrameSettings((prev) => ({
-      ...prev,
-      ...PRESET_BASE_RESET,
-      ...preset.overrides,
-    }));
-  }, []);
+  const applyPreset = useCallback(
+    (presetId: PresetId) => {
+      const preset = PRESETS.find((p) => p.id === presetId);
+      if (!preset) return;
+      setFrameSettings((prev) => ({
+        ...prev,
+        ...PRESET_BASE_RESET,
+        ...preset.overrides,
+      }));
+      resetBatchStatuses();
+    },
+    [resetBatchStatuses],
+  );
 
   const resetToDefaults = useCallback(() => {
     setFrameSettings(DEFAULT_FRAME_SETTINGS);
+    setMattingScope('all');
+    setBatchItems((prev) => {
+      if (!prev.some((item) => item.overrides || item.status !== 'idle' || item.errorMessage)) {
+        return prev;
+      }
+      return prev.map((item) => ({
+        ...item,
+        overrides: undefined,
+        status: 'idle',
+        errorMessage: undefined,
+      }));
+    });
   }, []);
+
+  const activeBatchItem = useMemo(
+    () =>
+      mode === 'batch' && activeBatchIndex >= 0 && activeBatchIndex < batchItems.length
+        ? batchItems[activeBatchIndex]
+        : null,
+    [activeBatchIndex, batchItems, mode],
+  );
+
+  const effectiveFrameSettings = useMemo(
+    () => (mode === 'batch' ? resolveItemFrameSettings(frameSettings, activeBatchItem) : frameSettings),
+    [activeBatchItem, frameSettings, mode],
+  );
 
   // Keyboard navigation in batch mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (modeRef.current !== 'batch' || batchItemsRef.current.length <= 1) return;
+      if (modeRef.current !== 'batch' || isExportingRef.current) return;
       const tag = document.activeElement?.tagName ?? '';
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'Escape' && selectedBatchIdsRef.current.size > 0) {
+        e.preventDefault();
+        clearSelection();
+        return;
+      }
+
+      if (batchItemsRef.current.length <= 1) return;
 
       if (e.key === 'ArrowLeft' && activeBatchIndexRef.current > 0) {
         e.preventDefault();
@@ -377,20 +711,35 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
       ) {
         e.preventDefault();
         selectBatchItem(activeBatchIndexRef.current + 1);
+      } else if (e.key === 'Home' && activeBatchIndexRef.current !== 0) {
+        e.preventDefault();
+        selectBatchItem(0);
+      } else if (
+        e.key === 'End' &&
+        activeBatchIndexRef.current !== batchItemsRef.current.length - 1
+      ) {
+        e.preventDefault();
+        selectBatchItem(batchItemsRef.current.length - 1);
       }
     };
 
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [selectBatchItem]);
+  }, [clearSelection, selectBatchItem]);
 
   return {
     mode,
     frameSettings,
+    effectiveFrameSettings,
     exportSettings,
+    mattingScope,
+    setMattingScope,
     singleImageMeta,
     batchItems,
     activeBatchIndex,
+    activeBatchItem,
+    selectedBatchIds,
+    undoBanner,
     loadedImage,
     setMode,
     handleFilesImport,
@@ -398,9 +747,16 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     loadSampleBatch,
     selectBatchItem,
     removeBatchItem,
+    removeSelectedBatchItems,
+    clearSelection,
+    reorderBatchItems,
     clearBatch,
+    undoLastRemoval,
+    dismissUndo,
     updateBatchItemStatus,
     resetBatchStatuses,
+    updateActiveItemOverride,
+    resetActiveItemOverrides,
     updateFrameSetting,
     updateExportSetting,
     applyPreset,

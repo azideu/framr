@@ -46,6 +46,13 @@ export interface SingleImageMeta {
   sampleId: string | null;
 }
 
+export interface BatchItemOverrides {
+  imageScale?: number;
+  verticalOffset?: number;
+}
+
+export type MattingEditScope = 'all' | 'photo';
+
 export interface BatchItem {
   id: number;
   file: File | null;
@@ -54,7 +61,14 @@ export interface BatchItem {
   isObjectUrl: boolean;
   name: string;
   status: BatchItemStatus;
+  errorMessage?: string;
+  overrides?: BatchItemOverrides;
 }
+
+export type BatchUndoState = {
+  message: string;
+  count: number;
+} | null;
 
 export interface LoadedImageState {
   element: HTMLImageElement | null;

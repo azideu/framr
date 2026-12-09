@@ -131,6 +131,30 @@ export function getUniqueFramedFilename(
   return candidate;
 }
 
+/**
+ * Middle-truncate long camera filenames (e.g. DJI_20260830131952_0080_D.jpg -> DJI…0080_D.jpg)
+ * so distinguishing trailing frame digits and extensions remain visible in compact filmstrip tiles.
+ */
+export function formatFilmstripFilename(name: string, maxChars = 14): string {
+  if (name.length <= maxChars) return name;
+
+  const dotIdx = name.lastIndexOf('.');
+  const hasExt = dotIdx > 0 && dotIdx < name.length - 1;
+  const ext = hasExt ? name.slice(dotIdx) : '';
+  const stem = hasExt ? name.slice(0, dotIdx) : name;
+
+  const available = maxChars - ext.length - 1; // 1 for ellipsis
+  if (available <= 2) {
+    return `${name.slice(0, Math.max(maxChars - 1, 1))}…`;
+  }
+
+  const tailLen = Math.min(Math.max(Math.ceil(available * 0.6), 4), stem.length - 1);
+  const headLen = Math.max(available - tailLen, 2);
+
+  if (headLen + tailLen >= stem.length) return name;
+  return `${stem.slice(0, headLen)}…${stem.slice(stem.length - tailLen)}${ext}`;
+}
+
 /** Trigger a browser file download for a Blob and revoke the object URL shortly after. */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

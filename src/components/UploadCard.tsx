@@ -4,26 +4,22 @@ import type { AppMode } from '../types/framr';
 
 interface UploadCardProps {
   mode: AppMode;
-  batchCount: number;
   activeSampleId: string | null;
   isExporting: boolean;
   onModeChange: (mode: AppMode) => void;
   onFilesImport: (files: FileList | File[]) => void;
   onSelectSample: (sample: SamplePhoto) => void;
   onLoadSampleBatch: () => void;
-  onClearBatch: () => void;
 }
 
 export function UploadCard({
   mode,
-  batchCount,
   activeSampleId,
   isExporting,
   onModeChange,
   onFilesImport,
   onSelectSample,
   onLoadSampleBatch,
-  onClearBatch,
 }: UploadCardProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -104,7 +100,7 @@ export function UploadCard({
         <div className="drop-zone-content">
           <i className="fa-solid fa-cloud-arrow-up upload-icon" aria-hidden="true"></i>
           <p className="upload-text">
-            {isBatch ? 'Drag & drop multiple images here' : 'Drag & drop your image here'}
+            {isBatch ? 'Drag & drop multiple photos here' : 'Drag & drop your photo here'}
           </p>
           <p className="upload-subtext">
             or <span>{isBatch ? 'browse multiple files' : 'browse files'}</span>
@@ -117,37 +113,10 @@ export function UploadCard({
         </div>
       </div>
 
-      {isBatch && (
-        <div className="batch-sidebar-summary">
-          <div className="batch-summary-info">
-            <span className="batch-count-badge">
-              {batchCount} {batchCount === 1 ? 'photo' : 'photos'}
-            </span>
-            <span className="batch-summary-hint">All border settings apply to every photo</span>
-          </div>
-          <div className="batch-summary-actions">
-            <button
-              type="button"
-              className="batch-action-btn"
-              disabled={isExporting}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <i className="fa-solid fa-plus" aria-hidden="true"></i> Add
-            </button>
-            <button
-              type="button"
-              className="batch-action-btn danger"
-              disabled={batchCount === 0 || isExporting}
-              onClick={onClearBatch}
-            >
-              <i className="fa-solid fa-trash-can" aria-hidden="true"></i> Clear
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="sample-images-section">
-        <p className="section-label">Or try a sample photo:</p>
+        <p className="section-label">
+          {isBatch ? 'Or add sample photos to queue:' : 'Or try a sample photo:'}
+        </p>
         <div className="sample-thumbnails">
           {SAMPLES.map((sample) => {
             const isActive = !isBatch && activeSampleId === sample.id;

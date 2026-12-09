@@ -1,9 +1,11 @@
 import type { SamplePhoto } from '../constants/framr';
 import type {
   AppMode,
+  BatchItemOverrides,
   BatchProgressState,
   ExportSettings,
   FrameSettings,
+  MattingEditScope,
   PresetId,
 } from '../types/framr';
 import { ColorCard } from './ColorCard';
@@ -18,56 +20,74 @@ import { WatermarkCard } from './WatermarkCard';
 interface SidebarProps {
   mode: AppMode;
   batchCount: number;
+  failedCount: number;
   activeSampleId: string | null;
   hasLoadedImage: boolean;
+  hasActiveBatchItem: boolean;
   isExporting: boolean;
   frameSettings: FrameSettings;
+  effectiveFrameSettings: FrameSettings;
+  mattingScope: MattingEditScope;
+  hasPhotoOverrides: boolean;
+  imageScaleOverridden: boolean;
+  verticalOffsetOverridden: boolean;
   exportSettings: ExportSettings;
   progress: BatchProgressState;
   onModeChange: (mode: AppMode) => void;
   onFilesImport: (files: FileList | File[]) => void;
   onSelectSample: (sample: SamplePhoto) => void;
   onLoadSampleBatch: () => void;
-  onClearBatch: () => void;
   onApplyPreset: (presetId: PresetId) => void;
+  onScopeChange: (scope: MattingEditScope) => void;
   onUpdateFrame: (patch: Partial<FrameSettings>) => void;
+  onUpdatePhotoOverride: (patch: Partial<BatchItemOverrides>) => void;
+  onResetPhotoOverrides: () => void;
   onUpdateExport: (patch: Partial<ExportSettings>) => void;
   onDownload: () => void;
+  onRetryFailed: () => void;
   onCancelBatch: () => void;
 }
 
 export function Sidebar({
   mode,
   batchCount,
+  failedCount,
   activeSampleId,
   hasLoadedImage,
+  hasActiveBatchItem,
   isExporting,
   frameSettings,
+  effectiveFrameSettings,
+  mattingScope,
+  hasPhotoOverrides,
+  imageScaleOverridden,
+  verticalOffsetOverridden,
   exportSettings,
   progress,
   onModeChange,
   onFilesImport,
   onSelectSample,
   onLoadSampleBatch,
-  onClearBatch,
   onApplyPreset,
+  onScopeChange,
   onUpdateFrame,
+  onUpdatePhotoOverride,
+  onResetPhotoOverrides,
   onUpdateExport,
   onDownload,
+  onRetryFailed,
   onCancelBatch,
 }: SidebarProps) {
   return (
     <section className="controls-sidebar">
       <UploadCard
         mode={mode}
-        batchCount={batchCount}
         activeSampleId={activeSampleId}
         isExporting={isExporting}
         onModeChange={onModeChange}
         onFilesImport={onFilesImport}
         onSelectSample={onSelectSample}
         onLoadSampleBatch={onLoadSampleBatch}
-        onClearBatch={onClearBatch}
       />
 
       <div className="customizer-sections">
@@ -85,9 +105,18 @@ export function Sidebar({
 
         <MattingSlidersCard
           borderSize={frameSettings.borderSize}
-          imageScale={frameSettings.imageScale}
-          verticalOffset={frameSettings.verticalOffset}
+          imageScale={effectiveFrameSettings.imageScale}
+          verticalOffset={effectiveFrameSettings.verticalOffset}
+          isBatchMode={mode === 'batch'}
+          hasActiveBatchItem={hasActiveBatchItem}
+          mattingScope={mattingScope}
+          hasPhotoOverrides={hasPhotoOverrides}
+          imageScaleOverridden={imageScaleOverridden}
+          verticalOffsetOverridden={verticalOffsetOverridden}
+          onScopeChange={onScopeChange}
           onUpdate={onUpdateFrame}
+          onUpdatePhotoOverride={onUpdatePhotoOverride}
+          onResetPhotoOverrides={onResetPhotoOverrides}
         />
 
         <CornersShadowsCard
@@ -111,12 +140,14 @@ export function Sidebar({
         <ExportCard
           mode={mode}
           batchCount={batchCount}
+          failedCount={failedCount}
           hasLoadedImage={hasLoadedImage}
           isExporting={isExporting}
           exportSettings={exportSettings}
           progress={progress}
           onUpdateExport={onUpdateExport}
           onDownload={onDownload}
+          onRetryFailed={onRetryFailed}
           onCancelBatch={onCancelBatch}
         />
       </div>

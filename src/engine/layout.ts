@@ -1,4 +1,4 @@
-import type { CanvasRatio } from '../types/framr';
+import type { BatchItem, CanvasRatio, FrameSettings } from '../types/framr';
 
 export interface Dimensions {
   w: number;
@@ -79,4 +79,40 @@ export function computePreviewPaddingPercent(
   }
 
   return (P / widthToLongest) * 100;
+}
+
+/** Return true when a batch item carries any per-photo framing override. */
+export function hasItemOverrides(item?: BatchItem | null): boolean {
+  if (!item?.overrides) return false;
+  return item.overrides.imageScale !== undefined || item.overrides.verticalOffset !== undefined;
+}
+
+/** Merge a batch item's per-photo framing overrides on top of the shared frame settings. */
+export function resolveItemFrameSettings(
+  base: FrameSettings,
+  item?: BatchItem | null,
+): FrameSettings {
+  if (!item?.overrides) return base;
+  return {
+    ...base,
+    imageScale: item.overrides.imageScale ?? base.imageScale,
+    verticalOffset: item.overrides.verticalOffset ?? base.verticalOffset,
+  };
+}
+
+/** Move an item from `fromIndex` to `toIndex` without mutating the source array. */
+export function reorderArray<T>(items: readonly T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= items.length ||
+    toIndex >= items.length
+  ) {
+    return [...items];
+  }
+  const next = [...items];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
 }
