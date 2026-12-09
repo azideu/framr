@@ -2,6 +2,7 @@ import type {
   AppMode,
   BatchExportMode,
   BatchProgressState,
+  CarouselSlideCount,
   ExportFormat,
   ExportSettings,
 } from '../types/framr';
@@ -10,6 +11,7 @@ import { SliderField } from './SliderField';
 interface ExportCardProps {
   mode: AppMode;
   batchCount: number;
+  carouselSlideCount: CarouselSlideCount;
   failedCount: number;
   hasLoadedImage: boolean;
   isExporting: boolean;
@@ -24,6 +26,7 @@ interface ExportCardProps {
 export function ExportCard({
   mode,
   batchCount,
+  carouselSlideCount,
   failedCount,
   hasLoadedImage,
   isExporting,
@@ -35,6 +38,8 @@ export function ExportCard({
   onCancelBatch,
 }: ExportCardProps) {
   const isBatch = mode === 'batch';
+  const isCarousel = mode === 'carousel';
+  const showPackaging = isBatch || isCarousel;
   const isDisabled = isExporting || (isBatch ? batchCount === 0 : !hasLoadedImage);
 
   const renderButtonContent = () => {
@@ -42,7 +47,28 @@ export function ExportCard({
       return (
         <>
           <i className="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>{' '}
-          {isBatch ? 'Processing Batch…' : 'Rendering High-Res…'}
+          {isBatch
+            ? 'Processing Batch…'
+            : isCarousel
+              ? 'Rendering Slides…'
+              : 'Rendering High-Res…'}
+        </>
+      );
+    }
+
+    if (isCarousel) {
+      if (exportSettings.batchExportMode === 'zip') {
+        return (
+          <>
+            <i className="fa-solid fa-file-zipper" aria-hidden="true"></i> Export{' '}
+            {carouselSlideCount} Slides (ZIP)
+          </>
+        );
+      }
+      return (
+        <>
+          <i className="fa-solid fa-download" aria-hidden="true"></i> Export {carouselSlideCount}{' '}
+          Slides
         </>
       );
     }
@@ -116,9 +142,11 @@ export function ExportCard({
         )}
       </div>
 
-      {isBatch && (
+      {showPackaging && (
         <div className="input-group">
-          <label htmlFor="batch-export-mode">Batch Output</label>
+          <label htmlFor="batch-export-mode">
+            {isCarousel ? 'Slide Output' : 'Batch Output'}
+          </label>
           <select
             id="batch-export-mode"
             value={exportSettings.batchExportMode}
@@ -132,7 +160,7 @@ export function ExportCard({
         </div>
       )}
 
-      {isBatch && progress.visible && (
+      {showPackaging && progress.visible && (
         <div className="batch-progress-panel">
           <div className="batch-progress-header">
             <label htmlFor="batch-progress-bar" className="batch-progress-label">

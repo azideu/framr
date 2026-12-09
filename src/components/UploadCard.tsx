@@ -27,6 +27,7 @@ export function UploadCard({
   const [isDragOver, setIsDragOver] = useState(false);
 
   const isBatch = mode === 'batch';
+  const isCarousel = mode === 'carousel';
   const isCompactDrop = isBatch ? batchCount > 0 : hasCustomSingleImage;
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -61,8 +62,8 @@ export function UploadCard({
         <div className="mode-switcher" role="group" aria-label="Editing mode">
           <button
             type="button"
-            className={`mode-btn${!isBatch ? ' active' : ''}`}
-            aria-pressed={!isBatch}
+            className={`mode-btn${mode === 'single' ? ' active' : ''}`}
+            aria-pressed={mode === 'single'}
             disabled={isExporting}
             onClick={() => onModeChange('single')}
           >
@@ -76,6 +77,15 @@ export function UploadCard({
             onClick={() => onModeChange('batch')}
           >
             Batch
+          </button>
+          <button
+            type="button"
+            className={`mode-btn${isCarousel ? ' active' : ''}`}
+            aria-pressed={isCarousel}
+            disabled={isExporting}
+            onClick={() => onModeChange('carousel')}
+          >
+            Carousel
           </button>
         </div>
       </div>
@@ -92,8 +102,14 @@ export function UploadCard({
           type="file"
           id="image-input"
           accept="image/*"
-          multiple
-          aria-label={isBatch ? 'Import photos for batch framing' : 'Import photo'}
+          multiple={!isCarousel}
+          aria-label={
+            isBatch
+              ? 'Import photos for batch framing'
+              : isCarousel
+                ? 'Import wide photo for carousel split'
+                : 'Import photo'
+          }
           className="file-input"
           disabled={isExporting}
           onChange={handleFileChange}
@@ -101,7 +117,11 @@ export function UploadCard({
         <div className="drop-zone-content">
           <i className="fa-solid fa-folder-open upload-icon" aria-hidden="true"></i>
           <p className="upload-text">
-            {isBatch ? 'Drop multiple photos here' : 'Drop a photo here'}
+            {isBatch
+              ? 'Drop multiple photos here'
+              : isCarousel
+                ? 'Drop a wide photo or panorama'
+                : 'Drop a photo here'}
           </p>
           <p className="upload-subtext">
             or <span>{isBatch ? 'choose local files' : 'choose local file'}</span>

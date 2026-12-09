@@ -1,13 +1,20 @@
 import { useCallback, useRef, useState } from 'react';
 import {
   canvasToBlob,
+  drawCarouselSlide,
   loadImageElement,
   renderHighResCanvas,
 } from '../engine/canvasRenderer';
-import { CANONICAL_PREVIEW_REF, resolveItemFrameSettings } from '../engine/layout';
+import {
+  CANONICAL_PREVIEW_REF,
+  calculateCarouselExportDimensions,
+  resolveItemFrameSettings,
+} from '../engine/layout';
 import {
   crc32,
   createZipBlob,
+  getCarouselSlideFilename,
+  getCarouselZipFilename,
   getUniqueFramedFilename,
   triggerBlobDownload,
   type ZipEntry,
@@ -16,9 +23,11 @@ import type {
   BatchItem,
   BatchItemStatus,
   BatchProgressState,
+  CarouselSettings,
   ExportSettings,
   FrameSettings,
   LoadedImageState,
+  PhotoCaptionSource,
   WorkerRequest,
   WorkerResponse,
   WorkerRenderSettings,
@@ -70,6 +79,7 @@ export function useExporter(onNotify?: (notice: ExportNotifyPayload) => void) {
       loadedImage: LoadedImageState,
       frameSettings: FrameSettings,
       exportSettings: ExportSettings,
+      captionSource?: PhotoCaptionSource,
     ) => {
       if (isExportingRef.current || !loadedImage.element) return;
 
@@ -85,6 +95,8 @@ export function useExporter(onNotify?: (notice: ExportNotifyPayload) => void) {
           loadedImage.element,
           frameSettings,
           CANONICAL_PREVIEW_REF,
+          null,
+          captionSource,
         );
         const outW = canvas.width;
         const outH = canvas.height;
@@ -374,7 +386,10 @@ export function useExporter(onNotify?: (notice: ExportNotifyPayload) => void) {
                 sourceImg = await loadImageElement(item.src);
               }
 
-              renderHighResCanvas(sourceImg, itemSettings, CANONICAL_PREVIEW_REF, sharedCanvas);
+              renderHighResCanvas(sourceImg, itemSettings, CANONICAL_PREVIEW_REF, sharedCanvas, {
+                exif: item.exif,
+                captionOverride: item.captionOverride,
+              });
               if (bitmap) {
                 bitmap.close();
                 bitmap = null;
@@ -465,12 +480,135 @@ export function useExporter(onNotify?: (notice: ExportNotifyPayload) => void) {
     [],
   );
 
+  const exportCarousel = useCallback(
+    async (
+      loadedImage: LoadedImageState,
+      frameSettings: FrameSettings,
+      carouselSettings: CarouselSettings,
+      exportSettings: ExportSettings,
+    ) => {
+      if (isExportingRef.current || !loadedImage.element) return;
+
+      isExportingRef.current = true;
+      setIsExporting(true);
+
+      const dims = calculateCarouselExportDimensions(
+        loadedImage.width,
+        loadedImage.height,
+        carouselSettings.slideRatio,
+        carouselSettings.slideCount,
+        frameSettings.borderSize,
+      );
+
+      if (dims.slideW <= 0 || dims.slideH <= 0) {
+        isExportingRef.current = false;
+        setIsExporting(false);
+        return;
+      }
+
+      const mimeType = exportSettings.exportFormat;
+      const extension = mimeType === 'image/png' ? 'png' : 'jpg';
+      const qualityVal = exportSettings.exportQuality / 100;
+
+      setProgress({
+        visible: true,
+        label: `Preparing ${dims.slideCount} carousel slides…`,
+        completed: 0,
+        total: dims.slideCount,
+        liveStatus: `Preparing ${dims.slideCount} carousel slides.`,
+        canCancel: false,
+        cancelling: false,
+      });
+
+      await delay(60);
+
+      const slideCanvas = document.createElement('canvas');
+      slideCanvas.width = dims.slideW;
+      slideCanvas.height = dims.slideH;
+      const ctx = slideCanvas.getContext('2d');
+
+      try {
+        if (!ctx) {
+          throw new Error('Unable to acquire 2D canvas context.');
+        }
+
+        const zipEntries: ZipEntry[] = [];
+        for (let i = 0; i < dims.slideCount; i++) {
+          const slideFilename = getCarouselSlideFilename(loadedImage.name, i + 1, extension);
+          setProgress((prev) => ({
+            ...prev,
+            label: `Rendering slide ${i + 1} of ${dims.slideCount}…`,
+            completed: i,
+            liveStatus: `Rendering slide ${i + 1} of ${dims.slideCount}.`,
+          }));
+          await delay(0);
+
+          drawCarouselSlide(
+            ctx,
+            loadedImage.element,
+            loadedImage.width,
+            loadedImage.height,
+            i,
+            dims,
+            frameSettings,
+            CANONICAL_PREVIEW_REF,
+          );
+
+          const blob = await canvasToBlob(slideCanvas, mimeType, qualityVal);
+          if (exportSettings.batchExportMode === 'zip') {
+            const data = new Uint8Array(await blob.arrayBuffer());
+            zipEntries.push({ name: slideFilename, data, crc: crc32(data) });
+          } else {
+            triggerBlobDownload(blob, slideFilename);
+            if (i < dims.slideCount - 1) {
+              await delay(140);
+            }
+          }
+
+          setProgress((prev) => ({
+            ...prev,
+            completed: i + 1,
+          }));
+        }
+
+        if (exportSettings.batchExportMode === 'zip') {
+          const zipName = getCarouselZipFilename(loadedImage.name, dims.slideCount);
+          const zipBlob = createZipBlob(zipEntries);
+          triggerBlobDownload(zipBlob, zipName);
+          onNotifyRef.current?.({
+            kind: 'success',
+            message: `Saved ${zipName} · ${dims.slideCount} × ${dims.slideW} × ${dims.slideH} px`,
+          });
+        } else {
+          onNotifyRef.current?.({
+            kind: 'success',
+            message: `Saved ${dims.slideCount} slides · ${dims.slideW} × ${dims.slideH} px each`,
+          });
+        }
+      } catch (err) {
+        console.error('Error exporting carousel slides: ', err);
+        onNotifyRef.current?.({
+          kind: 'error',
+          message: 'Unable to render carousel slides. Try exporting as JPEG or reducing source size.',
+        });
+      } finally {
+        slideCanvas.width = 0;
+        slideCanvas.height = 0;
+        isExportingRef.current = false;
+        setIsExporting(false);
+        setProgress(INITIAL_PROGRESS);
+      }
+    },
+    [],
+  );
+
   return {
     isExporting,
     progress,
     resetProgress,
     cancelBatchExport,
     exportSingle,
+    exportCarousel,
     exportBatch,
   };
 }

@@ -131,6 +131,25 @@ export function getUniqueFramedFilename(
   return candidate;
 }
 
+/** Generate zero-padded sequential filename for an Instagram carousel slide (e.g. photo_slide_01.jpg). */
+export function getCarouselSlideFilename(
+  originalName: string,
+  slideNumber: number,
+  extension: string,
+): string {
+  const dotIdx = originalName.lastIndexOf('.');
+  const base = (dotIdx > 0 ? originalName.substring(0, dotIdx) : originalName) || 'photo';
+  const padded = String(Math.max(1, slideNumber)).padStart(2, '0');
+  return `${base}_slide_${padded}.${extension}`;
+}
+
+/** Generate a descriptive ZIP archive filename for a carousel export. */
+export function getCarouselZipFilename(originalName: string, slideCount: number): string {
+  const dotIdx = originalName.lastIndexOf('.');
+  const base = (dotIdx > 0 ? originalName.substring(0, dotIdx) : originalName) || 'photo';
+  return `${base}_carousel_${slideCount}slides.zip`;
+}
+
 /**
  * Middle-truncate long camera filenames (e.g. DJI_20260830131952_0080_D.jpg -> DJI…0080_D.jpg)
  * so distinguishing trailing frame digits and extensions remain visible in compact filmstrip tiles.

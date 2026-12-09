@@ -25,11 +25,19 @@ export function App() {
         framr.updateBatchItemStatus,
         framr.resetBatchStatuses,
       );
+    } else if (framr.mode === 'carousel') {
+      void exporter.exportCarousel(
+        framr.loadedImage,
+        framr.frameSettings,
+        framr.carouselSettings,
+        framr.exportSettings,
+      );
     } else {
       void exporter.exportSingle(
         framr.loadedImage,
         framr.frameSettings,
         framr.exportSettings,
+        framr.activeCaptionSource,
       );
     }
   };
@@ -56,11 +64,15 @@ export function App() {
           failedCount={failedCount}
           activeSampleId={framr.singleImageMeta.sampleId}
           hasCustomSingleImage={framr.hasCustomSingleImage}
+          loadedImage={framr.loadedImage}
           hasLoadedImage={Boolean(framr.loadedImage.element)}
           hasActiveBatchItem={Boolean(framr.activeBatchItem)}
           isExporting={exporter.isExporting}
           frameSettings={framr.frameSettings}
           effectiveFrameSettings={framr.effectiveFrameSettings}
+          carouselSettings={framr.carouselSettings}
+          recommendedCarouselCount={framr.recommendedCarouselCount}
+          captionSource={framr.activeCaptionSource}
           mattingScope={framr.mattingScope}
           hasPhotoOverrides={hasItemOverrides(framr.activeBatchItem)}
           imageScaleOverridden={framr.activeBatchItem?.overrides?.imageScale !== undefined}
@@ -73,8 +85,11 @@ export function App() {
           onApplyPreset={framr.applyPreset}
           onScopeChange={framr.setMattingScope}
           onUpdateFrame={framr.updateFrameSetting}
+          onUpdateCarousel={framr.updateCarouselSetting}
           onUpdatePhotoOverride={framr.updateActiveItemOverride}
           onResetPhotoOverrides={framr.resetActiveItemOverrides}
+          onUpdateCaptionOverride={framr.updateActiveCaptionOverride}
+          onResetCaptionOverride={framr.resetActiveCaptionOverride}
           onUpdateExport={framr.updateExportSetting}
           onDownload={handleDownload}
           onRetryFailed={handleRetryFailed}
@@ -83,6 +98,8 @@ export function App() {
         <PreviewViewport
           mode={framr.mode}
           frameSettings={framr.effectiveFrameSettings}
+          carouselSettings={framr.carouselSettings}
+          captionSource={framr.activeCaptionSource}
           loadedImage={framr.loadedImage}
           batchItems={framr.batchItems}
           activeBatchIndex={framr.activeBatchIndex}
@@ -92,6 +109,9 @@ export function App() {
           toast={framr.toast}
           isExporting={exporter.isExporting}
           onReset={framr.resetToDefaults}
+          onToggleCarouselGuides={() =>
+            framr.updateCarouselSetting({ showGuides: !framr.carouselSettings.showGuides })
+          }
           onUndoReset={framr.undoResetSettings}
           onDismissToast={framr.dismissToast}
           onSelectBatchItem={(idx, modifiers) => framr.selectBatchItem(idx, undefined, modifiers)}

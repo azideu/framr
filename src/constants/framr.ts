@@ -1,5 +1,9 @@
 import type {
   CanvasRatio,
+  CaptionLayout,
+  CarouselSettings,
+  CarouselSlideCount,
+  CarouselSlideRatio,
   ExportSettings,
   FrameSettings,
   PresetId,
@@ -23,6 +27,11 @@ export const DEFAULT_FRAME_SETTINGS: FrameSettings = {
   watermarkPosition: 'bottom-center',
   watermarkSize: 2.0,
   watermarkOpacity: 60,
+  captionLayout: 'split-gallery',
+  exifShowCamera: true,
+  exifShowLens: false,
+  exifShowExposure: true,
+  exifShowDate: false,
 };
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -30,6 +39,37 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   exportQuality: 95,
   batchExportMode: 'zip',
 };
+
+export const DEFAULT_CAROUSEL_SETTINGS: CarouselSettings = {
+  slideRatio: '4:5',
+  slideCount: 2,
+  autoCount: true,
+  showGuides: true,
+};
+
+export const CAROUSEL_SLIDE_COUNTS: readonly CarouselSlideCount[] = [2, 3, 4, 5];
+
+export interface CarouselRatioOption {
+  value: CarouselSlideRatio;
+  name: string;
+  desc: string;
+  shapeClass: string;
+}
+
+export const CAROUSEL_SLIDE_RATIOS: readonly CarouselRatioOption[] = [
+  {
+    value: '4:5',
+    name: 'Portrait (4:5)',
+    desc: 'Instagram Carousel',
+    shapeClass: 'ratio-4-5',
+  },
+  {
+    value: '1:1',
+    name: 'Square (1:1)',
+    desc: 'Instagram Square',
+    shapeClass: 'ratio-1-1',
+  },
+];
 
 export interface SamplePhoto {
   id: 'forest' | 'architecture';
@@ -174,4 +214,17 @@ export const WATERMARK_POSITIONS: readonly { value: WatermarkPosition; label: st
   { value: 'bottom-center', label: 'Bottom Center' },
   { value: 'bottom-right', label: 'Bottom Right' },
   { value: 'bottom-left', label: 'Bottom Left' },
+];
+
+export interface CaptionLayoutOption {
+  value: CaptionLayout;
+  label: string;
+  desc: string;
+}
+
+export const CAPTION_LAYOUTS: readonly CaptionLayoutOption[] = [
+  { value: 'split-gallery', label: 'Split Gallery', desc: 'EXIF left · Sign right' },
+  { value: 'exif-centered', label: 'EXIF Plaque', desc: '2-line centered' },
+  { value: 'exif-only', label: 'EXIF Single', desc: '1-line technical' },
+  { value: 'signature-only', label: 'Signature', desc: 'Free text only' },
 ];

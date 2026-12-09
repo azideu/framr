@@ -3,11 +3,18 @@ import type {
   AppMode,
   BatchItemOverrides,
   BatchProgressState,
+  CaptionManualOverride,
+  CarouselSettings,
+  CarouselSlideCount,
   ExportSettings,
   FrameSettings,
+  LoadedImageState,
   MattingEditScope,
+  PhotoCaptionSource,
   PresetId,
 } from '../types/framr';
+import { CaptionCard } from './CaptionCard';
+import { CarouselLayoutCard } from './CarouselLayoutCard';
 import { ColorCard } from './ColorCard';
 import { CornersShadowsCard } from './CornersShadowsCard';
 import { ExportCard } from './ExportCard';
@@ -15,7 +22,6 @@ import { MattingSlidersCard } from './MattingSlidersCard';
 import { PresetsCard } from './PresetsCard';
 import { RatioCard } from './RatioCard';
 import { UploadCard } from './UploadCard';
-import { WatermarkCard } from './WatermarkCard';
 
 interface SidebarProps {
   mode: AppMode;
@@ -23,11 +29,15 @@ interface SidebarProps {
   failedCount: number;
   activeSampleId: string | null;
   hasCustomSingleImage: boolean;
+  loadedImage: LoadedImageState;
   hasLoadedImage: boolean;
   hasActiveBatchItem: boolean;
   isExporting: boolean;
   frameSettings: FrameSettings;
   effectiveFrameSettings: FrameSettings;
+  carouselSettings: CarouselSettings;
+  recommendedCarouselCount: CarouselSlideCount;
+  captionSource: PhotoCaptionSource;
   mattingScope: MattingEditScope;
   hasPhotoOverrides: boolean;
   imageScaleOverridden: boolean;
@@ -40,8 +50,11 @@ interface SidebarProps {
   onApplyPreset: (presetId: PresetId) => void;
   onScopeChange: (scope: MattingEditScope) => void;
   onUpdateFrame: (patch: Partial<FrameSettings>) => void;
+  onUpdateCarousel: (patch: Partial<CarouselSettings>) => void;
   onUpdatePhotoOverride: (patch: Partial<BatchItemOverrides>) => void;
   onResetPhotoOverrides: () => void;
+  onUpdateCaptionOverride: (patch: Partial<CaptionManualOverride>) => void;
+  onResetCaptionOverride: () => void;
   onUpdateExport: (patch: Partial<ExportSettings>) => void;
   onDownload: () => void;
   onRetryFailed: () => void;
@@ -54,11 +67,15 @@ export function Sidebar({
   failedCount,
   activeSampleId,
   hasCustomSingleImage,
+  loadedImage,
   hasLoadedImage,
   hasActiveBatchItem,
   isExporting,
   frameSettings,
   effectiveFrameSettings,
+  carouselSettings,
+  recommendedCarouselCount,
+  captionSource,
   mattingScope,
   hasPhotoOverrides,
   imageScaleOverridden,
@@ -71,8 +88,11 @@ export function Sidebar({
   onApplyPreset,
   onScopeChange,
   onUpdateFrame,
+  onUpdateCarousel,
   onUpdatePhotoOverride,
   onResetPhotoOverrides,
+  onUpdateCaptionOverride,
+  onResetCaptionOverride,
   onUpdateExport,
   onDownload,
   onRetryFailed,
@@ -93,12 +113,22 @@ export function Sidebar({
         />
 
         <div className="customizer-sections">
-          <PresetsCard frameSettings={frameSettings} onApplyPreset={onApplyPreset} />
+          <PresetsCard mode={mode} frameSettings={frameSettings} onApplyPreset={onApplyPreset} />
 
-          <RatioCard
-            canvasRatio={frameSettings.canvasRatio}
-            onChangeRatio={(canvasRatio) => onUpdateFrame({ canvasRatio })}
-          />
+          {mode === 'carousel' ? (
+            <CarouselLayoutCard
+              carouselSettings={carouselSettings}
+              recommendedCount={recommendedCarouselCount}
+              loadedImage={loadedImage}
+              isExporting={isExporting}
+              onUpdate={onUpdateCarousel}
+            />
+          ) : (
+            <RatioCard
+              canvasRatio={frameSettings.canvasRatio}
+              onChangeRatio={(canvasRatio) => onUpdateFrame({ canvasRatio })}
+            />
+          )}
 
           <ColorCard
             borderColor={frameSettings.borderColor}
@@ -129,15 +159,15 @@ export function Sidebar({
             onUpdate={onUpdateFrame}
           />
 
-          <WatermarkCard
-            watermarkActive={frameSettings.watermarkActive}
-            watermarkText={frameSettings.watermarkText}
-            watermarkFont={frameSettings.watermarkFont}
-            watermarkPosition={frameSettings.watermarkPosition}
-            watermarkSize={frameSettings.watermarkSize}
-            watermarkOpacity={frameSettings.watermarkOpacity}
-            onUpdate={onUpdateFrame}
-          />
+          {mode !== 'carousel' && (
+            <CaptionCard
+              frameSettings={frameSettings}
+              captionSource={captionSource}
+              onUpdate={onUpdateFrame}
+              onUpdateCaptionOverride={onUpdateCaptionOverride}
+              onResetCaptionOverride={onResetCaptionOverride}
+            />
+          )}
         </div>
       </div>
 
@@ -145,6 +175,7 @@ export function Sidebar({
         <ExportCard
           mode={mode}
           batchCount={batchCount}
+          carouselSlideCount={carouselSettings.slideCount}
           failedCount={failedCount}
           hasLoadedImage={hasLoadedImage}
           isExporting={isExporting}

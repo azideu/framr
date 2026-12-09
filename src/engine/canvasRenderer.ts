@@ -1,8 +1,16 @@
-import type { ExportFormat, FrameSettings } from '../types/framr';
+import type {
+  CarouselExportDimensions,
+  ExportFormat,
+  FrameSettings,
+  PhotoCaptionSource,
+} from '../types/framr';
 import { hexToRgb, isColorDark } from './color';
+import { resolveCaptionContent } from './exif';
 import {
   CANONICAL_PREVIEW_REF,
   calculateExportDimensions,
+  computeCaptionLayout,
+  computeCarouselGeometry,
   computeFrameGeometry,
   type Dimensions,
 } from './layout';
@@ -30,6 +38,11 @@ export type DrawFrameSettings = Pick<
       | 'watermarkPosition'
       | 'watermarkSize'
       | 'watermarkOpacity'
+      | 'captionLayout'
+      | 'exifShowCamera'
+      | 'exifShowLens'
+      | 'exifShowExposure'
+      | 'exifShowDate'
     >
   >;
 
@@ -56,7 +69,7 @@ export function drawRoundedRectPath(
 }
 
 /**
- * Draw a framed, matted, shadowed, and optionally watermarked image onto any 2D canvas context.
+ * Draw a framed, matted, shadowed, and optionally captioned image onto any 2D canvas context.
  * Shared identically by main-thread exports and the OffscreenCanvas Web Worker.
  */
 export function drawFramedImage(
@@ -68,7 +81,7 @@ export function drawFramedImage(
   canvasH: number,
   settings: DrawFrameSettings,
   previewRef = CANONICAL_PREVIEW_REF,
-  options?: { renderWatermark?: boolean },
+  options?: { renderWatermark?: boolean; captionSource?: PhotoCaptionSource },
 ): Dimensions {
   const g = computeFrameGeometry(imgWidth, imgHeight, canvasW, canvasH, settings, previewRef);
 
@@ -118,40 +131,145 @@ export function drawFramedImage(
   ctx.drawImage(source, g.drawX, g.drawY, g.drawW, g.drawH);
   ctx.restore();
 
-  // 4. Render Watermark / Signature text (main-thread canvas only)
+  // 4. Render Caption & Signature runs (main-thread canvas only)
   if (options?.renderWatermark && settings.watermarkActive) {
-    ctx.save();
-    const watermarkOpacity = settings.watermarkOpacity ?? 60;
-    const watermarkFont = settings.watermarkFont ?? 'EB Garamond';
-    const watermarkPosition = settings.watermarkPosition ?? 'bottom-center';
-    const watermarkText = settings.watermarkText ?? '';
+    const resolved = resolveCaptionContent(
+      {
+        watermarkActive: settings.watermarkActive,
+        watermarkText: settings.watermarkText ?? '',
+        captionLayout: settings.captionLayout ?? 'split-gallery',
+        exifShowCamera: settings.exifShowCamera ?? true,
+        exifShowLens: settings.exifShowLens ?? false,
+        exifShowExposure: settings.exifShowExposure ?? true,
+        exifShowDate: settings.exifShowDate ?? false,
+      },
+      options.captionSource?.exif,
+      options.captionSource?.captionOverride,
+    );
 
-    if (watermarkFont === 'EB Garamond') {
-      ctx.font = `italic 400 ${g.watermarkFontSizePx}px 'EB Garamond', serif`;
-    } else if (watermarkFont === 'Alex Brush') {
-      ctx.font = `400 ${g.watermarkFontSizePx}px 'Alex Brush', cursive`;
-    } else {
-      ctx.font = `500 ${g.watermarkFontSizePx}px 'Inter', sans-serif`;
+    const plan = computeCaptionLayout(
+      g,
+      canvasW,
+      canvasH,
+      {
+        watermarkActive: settings.watermarkActive,
+        watermarkFont: settings.watermarkFont ?? 'EB Garamond',
+        watermarkPosition: settings.watermarkPosition ?? 'bottom-center',
+        watermarkSize: settings.watermarkSize ?? 2.0,
+      },
+      resolved,
+    );
+
+    if (plan.runs.length > 0) {
+      const borderRgb = hexToRgb(settings.borderColor);
+      const fillColor = isColorDark(borderRgb) ? '#FFFFFF' : '#000000';
+      const baseAlpha = (settings.watermarkOpacity ?? 60) / 100;
+      const watermarkFont = settings.watermarkFont ?? 'EB Garamond';
+
+      for (const run of plan.runs) {
+        ctx.save();
+        if (run.fontKind === 'signature') {
+          if (watermarkFont === 'EB Garamond') {
+            ctx.font = `italic 400 ${run.fontSizePx}px 'EB Garamond', serif`;
+          } else if (watermarkFont === 'Alex Brush') {
+            ctx.font = `400 ${run.fontSizePx}px 'Alex Brush', cursive`;
+          } else {
+            ctx.font = `500 ${run.fontSizePx}px 'Inter', sans-serif`;
+          }
+        } else if (run.fontKind === 'exif-primary') {
+          ctx.font = `600 ${run.fontSizePx}px 'Inter', sans-serif`;
+        } else {
+          ctx.font = `400 ${run.fontSizePx}px 'Inter', sans-serif`;
+        }
+
+        ctx.fillStyle = fillColor;
+        ctx.globalAlpha = baseAlpha * run.opacityMultiplier;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = run.align;
+        ctx.fillText(run.text, run.x, run.y, run.maxWidthPx);
+        ctx.restore();
+      }
     }
-
-    const borderRgb = hexToRgb(settings.borderColor);
-    ctx.fillStyle = isColorDark(borderRgb) ? '#FFFFFF' : '#000000';
-    ctx.globalAlpha = watermarkOpacity / 100;
-    ctx.textBaseline = 'middle';
-
-    if (watermarkPosition === 'bottom-center') {
-      ctx.textAlign = 'center';
-    } else if (watermarkPosition === 'bottom-left') {
-      ctx.textAlign = 'left';
-    } else {
-      ctx.textAlign = 'right';
-    }
-
-    ctx.fillText(watermarkText, g.watermarkX, g.watermarkY);
-    ctx.restore();
   }
 
   return { w: canvasW, h: canvasH };
+}
+
+/**
+ * Draw a single sequential slice (`slideIndex`) of a continuous gallery carousel
+ * onto a `slideW x slideH` canvas so large panoramas never exceed browser canvas limits.
+ */
+export function drawCarouselSlide(
+  ctx: RenderContext2D,
+  source: HTMLImageElement | ImageBitmap,
+  imgWidth: number,
+  imgHeight: number,
+  slideIndex: number,
+  dims: CarouselExportDimensions,
+  settings: DrawFrameSettings,
+  previewRef = CANONICAL_PREVIEW_REF,
+): Dimensions {
+  const g = computeCarouselGeometry(
+    imgWidth,
+    imgHeight,
+    dims.totalW,
+    dims.totalH,
+    dims.slideCount,
+    settings,
+    previewRef,
+  );
+
+  ctx.clearRect(0, 0, dims.slideW, dims.slideH);
+  ctx.save();
+  ctx.translate(-slideIndex * dims.slideW, 0);
+
+  // 1. Continuous outer matte across totalW x totalH (rounded only at outer corners)
+  ctx.fillStyle = settings.borderColor;
+  if (settings.frameRounding > 0) {
+    ctx.beginPath();
+    drawRoundedRectPath(ctx, 0, 0, dims.totalW, dims.totalH, g.frameRadiusPx);
+    ctx.fill();
+    ctx.clip();
+  } else {
+    ctx.fillRect(0, 0, dims.totalW, dims.totalH);
+  }
+
+  // 2. Continuous matte shadow
+  if (settings.shadowBlur > 0) {
+    ctx.save();
+    const rgb = hexToRgb(settings.borderColor);
+    const shadowColorStr = isColorDark(rgb)
+      ? `rgba(255, 255, 255, ${settings.shadowOpacity / 200})`
+      : `rgba(0, 0, 0, ${settings.shadowOpacity / 100})`;
+
+    ctx.shadowColor = shadowColorStr;
+    ctx.shadowBlur = g.shadowBlurPx;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = g.shadowOffsetYPx;
+    ctx.fillStyle = settings.borderColor;
+
+    if (settings.imageRounding > 0) {
+      ctx.beginPath();
+      drawRoundedRectPath(ctx, g.drawX, g.drawY, g.drawW, g.drawH, g.imageRadiusPx);
+      ctx.fill();
+    } else {
+      ctx.fillRect(g.drawX, g.drawY, g.drawW, g.drawH);
+    }
+    ctx.restore();
+  }
+
+  // 3. Clipped photo spanning seamlessly across internal seams
+  ctx.save();
+  if (settings.imageRounding > 0) {
+    ctx.beginPath();
+    drawRoundedRectPath(ctx, g.drawX, g.drawY, g.drawW, g.drawH, g.imageRadiusPx);
+    ctx.clip();
+  }
+  ctx.drawImage(source, g.drawX, g.drawY, g.drawW, g.drawH);
+  ctx.restore();
+
+  ctx.restore();
+  return { w: dims.slideW, h: dims.slideH };
 }
 
 /** Render a full-resolution HTMLCanvasElement on the main thread. */
@@ -160,6 +278,7 @@ export function renderHighResCanvas(
   settings: FrameSettings,
   previewRef = CANONICAL_PREVIEW_REF,
   reusableCanvas: HTMLCanvasElement | null = null,
+  captionSource?: PhotoCaptionSource,
 ): HTMLCanvasElement {
   const { w: canvasW, h: canvasH } = calculateExportDimensions(
     source.width,
@@ -178,6 +297,7 @@ export function renderHighResCanvas(
 
   drawFramedImage(ctx, source, source.width, source.height, canvasW, canvasH, settings, previewRef, {
     renderWatermark: true,
+    captionSource,
   });
 
   return canvas;

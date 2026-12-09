@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_CAROUSEL_SETTINGS,
   DEFAULT_EXPORT_SETTINGS,
   DEFAULT_FRAME_SETTINGS,
   PRESETS,
@@ -8,7 +9,12 @@ import {
   type SamplePhoto,
 } from '../constants/framr';
 import { loadImageElement } from '../engine/canvasRenderer';
-import { reorderArray, resolveItemFrameSettings } from '../engine/layout';
+import { parseExifFromFile } from '../engine/exif';
+import {
+  reorderArray,
+  resolveItemFrameSettings,
+  suggestCarouselSlideCount,
+} from '../engine/layout';
 import { ThumbnailGenerator } from '../engine/thumbnailGenerator';
 import type {
   AppMode,
@@ -18,11 +24,16 @@ import type {
   BatchItemOverrides,
   BatchItemStatus,
   BatchUndoState,
+  CaptionLayout,
+  CaptionManualOverride,
+  CarouselSettings,
+  CarouselSlideRatio,
   ExportFormat,
   ExportSettings,
   FrameSettings,
   LoadedImageState,
   MattingEditScope,
+  PhotoCaptionSource,
   PresetId,
   SingleImageMeta,
   WatermarkFont,
@@ -45,9 +56,15 @@ interface StoredPrefs {
   watermarkText?: string;
   watermarkFont?: WatermarkFont;
   watermarkPosition?: WatermarkPosition;
+  captionLayout?: CaptionLayout;
+  exifShowCamera?: boolean;
+  exifShowLens?: boolean;
+  exifShowExposure?: boolean;
+  exifShowDate?: boolean;
   exportFormat?: ExportFormat;
   exportQuality?: number;
   batchExportMode?: BatchExportMode;
+  carouselSlideRatio?: CarouselSlideRatio;
 }
 
 function loadStoredPrefs(): StoredPrefs {
@@ -74,6 +91,26 @@ function loadStoredPrefs(): StoredPrefs {
     ) {
       prefs.watermarkPosition = parsed.watermarkPosition;
     }
+    if (
+      parsed.captionLayout === 'signature-only' ||
+      parsed.captionLayout === 'exif-centered' ||
+      parsed.captionLayout === 'split-gallery' ||
+      parsed.captionLayout === 'exif-only'
+    ) {
+      prefs.captionLayout = parsed.captionLayout;
+    }
+    if (typeof parsed.exifShowCamera === 'boolean') {
+      prefs.exifShowCamera = parsed.exifShowCamera;
+    }
+    if (typeof parsed.exifShowLens === 'boolean') {
+      prefs.exifShowLens = parsed.exifShowLens;
+    }
+    if (typeof parsed.exifShowExposure === 'boolean') {
+      prefs.exifShowExposure = parsed.exifShowExposure;
+    }
+    if (typeof parsed.exifShowDate === 'boolean') {
+      prefs.exifShowDate = parsed.exifShowDate;
+    }
     if (parsed.exportFormat === 'image/jpeg' || parsed.exportFormat === 'image/png') {
       prefs.exportFormat = parsed.exportFormat;
     }
@@ -86,6 +123,9 @@ function loadStoredPrefs(): StoredPrefs {
     }
     if (parsed.batchExportMode === 'zip' || parsed.batchExportMode === 'individual') {
       prefs.batchExportMode = parsed.batchExportMode;
+    }
+    if (parsed.carouselSlideRatio === '4:5' || parsed.carouselSlideRatio === '1:1') {
+      prefs.carouselSlideRatio = parsed.carouselSlideRatio;
     }
     return prefs;
   } catch {
@@ -102,8 +142,11 @@ interface PendingUndoSnapshot {
 
 interface PendingResetSnapshot {
   frameSettings: FrameSettings;
+  carouselSettings: CarouselSettings;
   mattingScope: MattingEditScope;
   overridesById: Map<number, BatchItemOverrides>;
+  captionsById: Map<number, CaptionManualOverride>;
+  singleCaptionOverride?: CaptionManualOverride;
 }
 
 export interface SelectModifiers {
@@ -134,6 +177,21 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     ...(initialPrefs.watermarkPosition !== undefined
       ? { watermarkPosition: initialPrefs.watermarkPosition }
       : {}),
+    ...(initialPrefs.captionLayout !== undefined
+      ? { captionLayout: initialPrefs.captionLayout }
+      : {}),
+    ...(initialPrefs.exifShowCamera !== undefined
+      ? { exifShowCamera: initialPrefs.exifShowCamera }
+      : {}),
+    ...(initialPrefs.exifShowLens !== undefined
+      ? { exifShowLens: initialPrefs.exifShowLens }
+      : {}),
+    ...(initialPrefs.exifShowExposure !== undefined
+      ? { exifShowExposure: initialPrefs.exifShowExposure }
+      : {}),
+    ...(initialPrefs.exifShowDate !== undefined
+      ? { exifShowDate: initialPrefs.exifShowDate }
+      : {}),
   }));
   const [exportSettings, setExportSettings] = useState<ExportSettings>(() => ({
     ...DEFAULT_EXPORT_SETTINGS,
@@ -145,6 +203,12 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
       : {}),
     ...(initialPrefs.batchExportMode !== undefined
       ? { batchExportMode: initialPrefs.batchExportMode }
+      : {}),
+  }));
+  const [carouselSettings, setCarouselSettings] = useState<CarouselSettings>(() => ({
+    ...DEFAULT_CAROUSEL_SETTINGS,
+    ...(initialPrefs.carouselSlideRatio !== undefined
+      ? { slideRatio: initialPrefs.carouselSlideRatio }
       : {}),
   }));
   const [mattingScope, setMattingScope] = useState<MattingEditScope>('all');
@@ -171,6 +235,9 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
   const frameSettingsRef = useRef(frameSettings);
   frameSettingsRef.current = frameSettings;
+
+  const carouselSettingsRef = useRef(carouselSettings);
+  carouselSettingsRef.current = carouselSettings;
 
   const mattingScopeRef = useRef(mattingScope);
   mattingScopeRef.current = mattingScope;
@@ -221,9 +288,15 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         watermarkText: frameSettings.watermarkText,
         watermarkFont: frameSettings.watermarkFont,
         watermarkPosition: frameSettings.watermarkPosition,
+        captionLayout: frameSettings.captionLayout,
+        exifShowCamera: frameSettings.exifShowCamera,
+        exifShowLens: frameSettings.exifShowLens,
+        exifShowExposure: frameSettings.exifShowExposure,
+        exifShowDate: frameSettings.exifShowDate,
         exportFormat: exportSettings.exportFormat,
         exportQuality: exportSettings.exportQuality,
         batchExportMode: exportSettings.batchExportMode,
+        carouselSlideRatio: carouselSettings.slideRatio,
       };
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -233,9 +306,43 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     frameSettings.watermarkText,
     frameSettings.watermarkFont,
     frameSettings.watermarkPosition,
+    frameSettings.captionLayout,
+    frameSettings.exifShowCamera,
+    frameSettings.exifShowLens,
+    frameSettings.exifShowExposure,
+    frameSettings.exifShowDate,
     exportSettings.exportFormat,
     exportSettings.exportQuality,
     exportSettings.batchExportMode,
+    carouselSettings.slideRatio,
+  ]);
+
+  const recommendedCarouselCount = useMemo(
+    () =>
+      suggestCarouselSlideCount(
+        loadedImage.width,
+        loadedImage.height,
+        carouselSettings.slideRatio,
+      ),
+    [loadedImage.width, loadedImage.height, carouselSettings.slideRatio],
+  );
+
+  // Sync automatic carousel slide count whenever a photo loads or ratio changes while Auto is active
+  useEffect(() => {
+    if (!carouselSettings.autoCount || loadedImage.width <= 0 || loadedImage.height <= 0) {
+      return;
+    }
+    setCarouselSettings((prev) => {
+      if (!prev.autoCount || prev.slideCount === recommendedCarouselCount) {
+        return prev;
+      }
+      return { ...prev, slideCount: recommendedCarouselCount };
+    });
+  }, [
+    carouselSettings.autoCount,
+    loadedImage.width,
+    loadedImage.height,
+    recommendedCarouselCount,
   ]);
 
   const dismissToast = useCallback(() => {
@@ -423,6 +530,8 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
             isObjectUrl: Boolean(meta.file),
             name: meta.name,
             status: 'idle',
+            exif: meta.exif,
+            captionOverride: meta.captionOverride,
           };
           nextItems = [seededItem];
           nextActiveIdx = 0;
@@ -464,14 +573,40 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         return;
       }
 
-      if (modeRef.current === 'single' && validFiles.length === 1) {
+      if (
+        (modeRef.current === 'single' && validFiles.length === 1) ||
+        modeRef.current === 'carousel'
+      ) {
         const file = validFiles[0];
         const objectUrl = URL.createObjectURL(file);
         updateSingleMeta(
-          { file, src: objectUrl, isObjectUrl: true, name: file.name, sampleId: null },
+          {
+            file,
+            src: objectUrl,
+            isObjectUrl: true,
+            name: file.name,
+            sampleId: null,
+            exif: null,
+          },
           true,
         );
         loadImage(objectUrl, file.name);
+        if (modeRef.current === 'carousel') {
+          setCarouselSettings((prev) => (prev.autoCount ? prev : { ...prev, autoCount: true }));
+          if (validFiles.length > 1) {
+            showToast(
+              'info',
+              `Carousel splits one photo at a time — loaded "${file.name}". Switch to Batch for multiple photos.`,
+            );
+          }
+        }
+        void parseExifFromFile(file).then((exif) => {
+          if (!exif) return;
+          if (singleImageMetaRef.current.src !== objectUrl) return;
+          const updated = { ...singleImageMetaRef.current, exif };
+          singleImageMetaRef.current = updated;
+          setSingleImageMeta(updated);
+        });
         return;
       }
 
@@ -491,6 +626,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
         isObjectUrl: true,
         name: file.name,
         status: 'idle',
+        exif: null,
       }));
 
       const nextItems = [...batchItemsRef.current, ...newlyAdded];
@@ -502,6 +638,16 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
       }
 
       thumbnailGeneratorRef.current?.enqueue(newlyAdded);
+      for (const added of newlyAdded) {
+        if (!added.file) continue;
+        void parseExifFromFile(added.file).then((exif) => {
+          if (!exif) return;
+          setBatchItems((prev) =>
+            prev.map((item) => (item.id === added.id ? { ...item, exif } : item)),
+          );
+        });
+      }
+      return;
     },
     [clearSelection, commitPendingUndo, loadImage, selectBatchItem, setMode, showToast, updateSingleMeta],
   );
@@ -533,6 +679,9 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
           false,
         );
         loadImage(sample.src, sample.name);
+        if (modeRef.current === 'carousel') {
+          setCarouselSettings((prev) => (prev.autoCount ? prev : { ...prev, autoCount: true }));
+        }
       }
     },
     [clearSelection, commitPendingUndo, loadImage, selectBatchItem, updateSingleMeta],
@@ -792,6 +941,57 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     );
   }, []);
 
+  const updateActiveCaptionOverride = useCallback((patch: Partial<CaptionManualOverride>) => {
+    if (modeRef.current === 'single') {
+      const nextOverride = { ...singleImageMetaRef.current.captionOverride, ...patch };
+      const updated = { ...singleImageMetaRef.current, captionOverride: nextOverride };
+      singleImageMetaRef.current = updated;
+      setSingleImageMeta(updated);
+      return;
+    }
+
+    const idx = activeBatchIndexRef.current;
+    const target = batchItemsRef.current[idx];
+    if (!target) return;
+
+    setBatchItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== target.id) return item;
+        return {
+          ...item,
+          status: 'idle',
+          errorMessage: undefined,
+          captionOverride: {
+            ...item.captionOverride,
+            ...patch,
+          },
+        };
+      }),
+    );
+  }, []);
+
+  const resetActiveCaptionOverride = useCallback(() => {
+    if (modeRef.current === 'single') {
+      if (!singleImageMetaRef.current.captionOverride) return;
+      const updated = { ...singleImageMetaRef.current, captionOverride: undefined };
+      singleImageMetaRef.current = updated;
+      setSingleImageMeta(updated);
+      return;
+    }
+
+    const idx = activeBatchIndexRef.current;
+    const target = batchItemsRef.current[idx];
+    if (!target?.captionOverride) return;
+
+    setBatchItems((prev) =>
+      prev.map((item) =>
+        item.id === target.id
+          ? { ...item, status: 'idle', errorMessage: undefined, captionOverride: undefined }
+          : item,
+      ),
+    );
+  }, []);
+
   const updateFrameSetting = useCallback(
     (patch: Partial<FrameSettings>) => {
       setFrameSettings((prev) => ({ ...prev, ...patch }));
@@ -799,6 +999,33 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     },
     [resetBatchStatuses],
   );
+
+  const updateCarouselSetting = useCallback((patch: Partial<CarouselSettings>) => {
+    setCarouselSettings((prev) => {
+      const nextRatio = patch.slideRatio ?? prev.slideRatio;
+      const nextAutoCount =
+        patch.autoCount !== undefined
+          ? patch.autoCount
+          : patch.slideCount !== undefined
+            ? false
+            : prev.autoCount;
+      const nextSlideCount = nextAutoCount
+        ? suggestCarouselSlideCount(
+            loadedImageRef.current.width,
+            loadedImageRef.current.height,
+            nextRatio,
+          )
+        : (patch.slideCount ?? prev.slideCount);
+
+      return {
+        ...prev,
+        ...patch,
+        slideRatio: nextRatio,
+        autoCount: nextAutoCount,
+        slideCount: nextSlideCount,
+      };
+    });
+  }, []);
 
   const updateExportSetting = useCallback(
     (patch: Partial<ExportSettings>) => {
@@ -824,26 +1051,54 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
 
   const resetToDefaults = useCallback(() => {
     const overridesById = new Map<number, BatchItemOverrides>();
+    const captionsById = new Map<number, CaptionManualOverride>();
     for (const item of batchItemsRef.current) {
       if (item.overrides) {
         overridesById.set(item.id, { ...item.overrides });
       }
+      if (item.captionOverride) {
+        captionsById.set(item.id, { ...item.captionOverride });
+      }
     }
     pendingResetRef.current = {
       frameSettings: frameSettingsRef.current,
+      carouselSettings: carouselSettingsRef.current,
       mattingScope: mattingScopeRef.current,
       overridesById,
+      captionsById,
+      singleCaptionOverride: singleImageMetaRef.current.captionOverride
+        ? { ...singleImageMetaRef.current.captionOverride }
+        : undefined,
     };
 
     setFrameSettings(DEFAULT_FRAME_SETTINGS);
+    setCarouselSettings({
+      ...DEFAULT_CAROUSEL_SETTINGS,
+      slideCount: suggestCarouselSlideCount(
+        loadedImageRef.current.width,
+        loadedImageRef.current.height,
+        DEFAULT_CAROUSEL_SETTINGS.slideRatio,
+      ),
+    });
     setMattingScope('all');
+    if (singleImageMetaRef.current.captionOverride) {
+      const clearedSingle = { ...singleImageMetaRef.current, captionOverride: undefined };
+      singleImageMetaRef.current = clearedSingle;
+      setSingleImageMeta(clearedSingle);
+    }
     setBatchItems((prev) => {
-      if (!prev.some((item) => item.overrides || item.status !== 'idle' || item.errorMessage)) {
+      if (
+        !prev.some(
+          (item) =>
+            item.overrides || item.captionOverride || item.status !== 'idle' || item.errorMessage,
+        )
+      ) {
         return prev;
       }
       return prev.map((item) => ({
         ...item,
         overrides: undefined,
+        captionOverride: undefined,
         status: 'idle',
         errorMessage: undefined,
       }));
@@ -864,12 +1119,30 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     }
     setToast(null);
     setFrameSettings(snapshot.frameSettings);
+    setCarouselSettings(snapshot.carouselSettings);
     setMattingScope(snapshot.mattingScope);
-    if (snapshot.overridesById.size > 0) {
+    if (snapshot.singleCaptionOverride) {
+      const restoredSingle = {
+        ...singleImageMetaRef.current,
+        captionOverride: snapshot.singleCaptionOverride,
+      };
+      singleImageMetaRef.current = restoredSingle;
+      setSingleImageMeta(restoredSingle);
+    }
+    if (snapshot.overridesById.size > 0 || snapshot.captionsById.size > 0) {
       setBatchItems((prev) =>
         prev.map((item) => {
-          const saved = snapshot.overridesById.get(item.id);
-          return saved ? { ...item, overrides: saved, status: 'idle', errorMessage: undefined } : item;
+          const savedOverride = snapshot.overridesById.get(item.id);
+          const savedCaption = snapshot.captionsById.get(item.id);
+          return savedOverride || savedCaption
+            ? {
+                ...item,
+                ...(savedOverride ? { overrides: savedOverride } : {}),
+                ...(savedCaption ? { captionOverride: savedCaption } : {}),
+                status: 'idle',
+                errorMessage: undefined,
+              }
+            : item;
         }),
       );
     }
@@ -887,6 +1160,15 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     () => (mode === 'batch' ? resolveItemFrameSettings(frameSettings, activeBatchItem) : frameSettings),
     [activeBatchItem, frameSettings, mode],
   );
+
+  const activeCaptionSource = useMemo<PhotoCaptionSource>(() => {
+    if (mode === 'batch') {
+      return activeBatchItem
+        ? { exif: activeBatchItem.exif, captionOverride: activeBatchItem.captionOverride }
+        : { exif: singleImageMeta.exif, captionOverride: singleImageMeta.captionOverride };
+    }
+    return { exif: singleImageMeta.exif, captionOverride: singleImageMeta.captionOverride };
+  }, [activeBatchItem, mode, singleImageMeta]);
 
   // Keyboard navigation & Alt+Arrow reordering in batch mode
   useEffect(() => {
@@ -943,6 +1225,8 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     mode,
     frameSettings,
     effectiveFrameSettings,
+    carouselSettings,
+    recommendedCarouselCount,
     exportSettings,
     mattingScope,
     setMattingScope,
@@ -951,6 +1235,7 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     batchItems,
     activeBatchIndex,
     activeBatchItem,
+    activeCaptionSource,
     selectedBatchIds,
     undoBanner,
     toast,
@@ -974,7 +1259,10 @@ export function useFramrApp(isExporting: boolean, onResetProgress?: () => void) 
     resetBatchStatuses,
     updateActiveItemOverride,
     resetActiveItemOverrides,
+    updateActiveCaptionOverride,
+    resetActiveCaptionOverride,
     updateFrameSetting,
+    updateCarouselSetting,
     updateExportSetting,
     applyPreset,
     resetToDefaults,

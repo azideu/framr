@@ -1,10 +1,54 @@
-export type AppMode = 'single' | 'batch';
+export type AppMode = 'single' | 'batch' | 'carousel';
+
+export type CarouselSlideRatio = '4:5' | '1:1';
+
+export type CarouselSlideCount = 2 | 3 | 4 | 5;
+
+export interface CarouselSettings {
+  slideRatio: CarouselSlideRatio;
+  slideCount: CarouselSlideCount;
+  autoCount: boolean;
+  showGuides: boolean;
+}
+
+export interface CarouselExportDimensions {
+  slideW: number;
+  slideH: number;
+  totalW: number;
+  totalH: number;
+  slideCount: CarouselSlideCount;
+}
 
 export type CanvasRatio = '1:1' | '4:5' | '9:16' | 'original';
 
 export type WatermarkFont = 'EB Garamond' | 'Inter' | 'Alex Brush';
 
 export type WatermarkPosition = 'bottom-center' | 'bottom-right' | 'bottom-left';
+
+export type CaptionLayout = 'signature-only' | 'exif-centered' | 'split-gallery' | 'exif-only';
+
+export interface ExifMetadata {
+  make?: string;
+  model?: string;
+  lensModel?: string;
+  focalLengthMm?: number;
+  fNumber?: number;
+  exposureTimeSec?: number;
+  iso?: number;
+  dateTaken?: string;
+}
+
+export interface CaptionManualOverride {
+  camera?: string;
+  lens?: string;
+  exposure?: string;
+  date?: string;
+}
+
+export interface PhotoCaptionSource {
+  exif?: ExifMetadata | null;
+  captionOverride?: CaptionManualOverride;
+}
 
 export type ExportFormat = 'image/jpeg' | 'image/png';
 
@@ -30,6 +74,11 @@ export interface FrameSettings {
   watermarkPosition: WatermarkPosition;
   watermarkSize: number;
   watermarkOpacity: number;
+  captionLayout: CaptionLayout;
+  exifShowCamera: boolean;
+  exifShowLens: boolean;
+  exifShowExposure: boolean;
+  exifShowDate: boolean;
 }
 
 export interface ExportSettings {
@@ -44,6 +93,8 @@ export interface SingleImageMeta {
   isObjectUrl: boolean;
   name: string;
   sampleId: string | null;
+  exif?: ExifMetadata | null;
+  captionOverride?: CaptionManualOverride;
 }
 
 export interface BatchItemOverrides {
@@ -63,6 +114,8 @@ export interface BatchItem {
   status: BatchItemStatus;
   errorMessage?: string;
   overrides?: BatchItemOverrides;
+  exif?: ExifMetadata | null;
+  captionOverride?: CaptionManualOverride;
 }
 
 export type BatchUndoState = {
